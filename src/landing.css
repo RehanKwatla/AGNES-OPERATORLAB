@@ -69,4 +69,6 @@
 @keyframes pixel-cloud-shift{0%{background-position:0 0,0 0;opacity:.14}50%{background-position:6px -4px,-5px 4px;opacity:.24}100%{background-position:12px 6px,-10px 8px;opacity:.17}}
 @keyframes pixel-dash-fade{0%{background-position:5% 27%,88% 57%,28% 83%;opacity:.05}45%{background-position:8% 31%,84% 60%,32% 80%;opacity:.16}100%{background-position:11% 25%,80% 65%,36% 86%;opacity:.07}}
 .lp-pixel-field{position:absolute;inset:0;z-index:-1;display:block;width:100%;height:100%;pointer-events:none;image-rendering:pixelated}
+.lp-hero>.lp-pixel-field,.lp-closing>.lp-pixel-field{inset:-24px;width:calc(100% + 48px);height:calc(100% + 48px);transform:translate3d(var(--parallax-x,0px),var(--parallax-y,0px),0);transition:transform .18s ease-out}
+@media(prefers-reduced-motion:reduce){.lp-hero>.lp-pixel-field,.lp-closing>.lp-pixel-field{transform:none;transition:none}}
 .lp-three,.lp-banner{isolation:isolate}

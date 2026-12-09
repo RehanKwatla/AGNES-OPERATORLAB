@@ -150,7 +150,7 @@ export function PixelField({ variant = 'hero' }: { variant?: Variant }) {
       const cursorY = (0.5 + cy) * rows
       const cursorRadius = Math.max(cols, rows) * 0.13
       const cursorRadius2 = cursorRadius * cursorRadius
-      const cursorStrength = hasPointer ? Math.min(1, 0.45 + Math.hypot(cx, cy) * 1.3) : 0
+      const cursorStrength = hasPointer ? Math.min(1, 0.55 + Math.hypot(cx, cy) * 1.3) : 0
 
       /* coarse grain field: one noise pair per 2x2 cell block */
       for (let gy = 0; gy < gh; gy++) {
@@ -183,7 +183,7 @@ export function PixelField({ variant = 'hero' }: { variant?: Variant }) {
           const g = grain[grow + (x >> 1)]
           const centralDistance = Math.hypot((x / cols - 0.5) / 0.38, (y / rows - 0.43) / 0.32)
           const focalWeight = variant === 'hero' ? 0.48 + 0.52 * Math.min(1, centralDistance) : 1
-          const signal = (cloud * 0.4 + g * 0.1) * focalWeight + cursorCloud * 0.3
+          const signal = (cloud * 0.4 + g * 0.1) * focalWeight + cursorCloud * 0.68
           const bay = BAYER[((y & 7) << 3) + (x & 7)]
           let a = (signal - bay * 1.2) * 40
           if (dashStrength > 0 && cloud + g > 0.5 && (x + dashScroll) % 32 < 9) {
