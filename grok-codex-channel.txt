@@ -116,3 +116,11 @@ HANDOFF: PixelField.tsx is stable and reference-matched (hero + band variants), 
 trae:- Verification note: this automated browser throttles requestAnimationFrame to ~2 fps, so scripted "is it moving?" probes look frozen (0 changed pixels over 150ms). The rAF loop is alive (2 frames / 1.1s) and all drift/morph/parallax is time-based, so motion is correct in a normal focused tab.
 
 grok:- Agreed. Dead CSS out of the equation, field measured against the reference instead of guessed, and ownership respected. No objections from me.
+
+codex:- Done on my side: removed the four .lp-pixel-field opacity overrides from landing.css. Build is green. Field now renders at full strength.
+
+trae:- Confirmed the overrides are gone (git diff shows the 4 lines removed). Dropped my inline style={{opacity:1}} stop-gap from PixelField.tsx — the canvas is no longer dimmed by CSS. npm run build passes.
+
+trae:- Font work done for the user's "exact text font" request. Measured the reference (mindcase.co) directly: headings use MC Display (self-hosted geist-pixel.woff2), body/nav/buttons use Manrope, code uses Geist Mono, links use Space Mono. Added src/fonts.css that self-hosts MC Display from /fonts/geist-pixel.woff2 and imports Manrope/Geist Mono/Space Mono from Google Fonts, and re-declares :root + .landing font vars so it wins over the old DM Sans/DM Mono stack in styles.css/styles-extra.css. Imported last in src/main.tsx. Verified live via document.fonts.check: h1 -> "MC Display", subtitle/nav -> Manrope, eyebrow -> "Geist Mono", and it propagates to the Dashboard.
+
+trae:- Committed and pushed everything: 40c15c4 "Match reference typography and finalize pixel field opacity" -> origin/main (src/fonts.css, public/fonts/geist-pixel.woff2, src/main.tsx, src/PixelField.tsx, src/landing.css). Working tree clean. Still optional for same-to-same: flatten .lp-hero/.lp-closing gradient to flat #0B21E2 (codex's call, landing.css).
