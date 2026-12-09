@@ -7,3 +7,70 @@
 @media(max-width:700px){.lp-container,.lp-header{width:calc(100% - 36px)}.lp-hero{min-height:840px}.lp-header{height:67px}.lp-brand{min-width:0;margin-right:auto}.lp-menu{display:block;width:37px;height:37px;background:transparent;border:1px solid rgba(255,255,255,.3);color:#fff;font-size:17px;margin-right:9px}.lp-launch{height:37px;padding:0 9px;font-size:10px;gap:5px}.lp-nav{display:none;position:absolute;top:66px;left:-18px;right:-18px;padding:15px 18px;background:#0918bd;border-bottom:1px solid rgba(255,255,255,.2);flex-direction:column;gap:0}.lp-nav.open{display:flex}.lp-nav a{padding:12px 4px;border-bottom:1px solid rgba(255,255,255,.12)}.lp-hero-content{margin-top:72px;width:calc(100% - 36px)}.lp-eyebrow{font-size:9px}.lp-hero h1{font-size:49px;letter-spacing:-3.5px;margin-top:19px}.lp-highlight{letter-spacing:-2.8px;padding-left:7px;padding-right:7px}.lp-subtitle{font-size:14px;line-height:1.5;max-width:340px}.lp-tool-row{gap:8px;flex-wrap:wrap;height:auto;margin-top:9px}.lp-tool-row>span{width:100%;margin-bottom:-1px}.lp-tool-row b{font-size:10px}.lp-search-frame{margin-top:22px}.lp-search{height:56px;gap:7px}.lp-search input{font-size:13px}.lp-search-icon{padding-left:4px}.lp-search button{height:44px;width:43px}.lp-try{justify-content:flex-start}.lp-try>span{width:100%;text-align:left}.lp-try button{font-size:9px;padding:0 8px}.lp-trusted{margin-top:37px}.lp-marquee-track{gap:41px}.lp-marquee-track b{font-size:14px}.lp-hero-bottom-rail{display:none}.lp-pixel-edge{height:48px}.edge-white{clip-path:polygon(0 0,100% 0,100% 55%,94% 55%,94% 78%,87% 78%,87% 60%,80% 60%,80% 84%,73% 84%,73% 63%,65% 63%,65% 80%,58% 80%,58% 56%,50% 56%,50% 86%,42% 86%,42% 63%,34% 63%,34% 77%,27% 77%,27% 55%,19% 55%,19% 83%,12% 83%,12% 62%,5% 62%,5% 75%,0 75%)}.edge-blue,.edge-black{height:44px}.lp-section{padding:58px 0}.lp-directory{padding-top:49px}.lp-directory-head{display:block}.lp-directory h2,.lp-section h2{font-size:32px;letter-spacing:-1.6px}.lp-metrics{margin:19px 0}.lp-dark-button{margin-bottom:24px}.lp-filters{flex-wrap:nowrap;overflow-x:auto;padding-bottom:5px;scrollbar-width:thin}.lp-filters button{flex:none}.lp-op-grid{grid-template-columns:1fr;gap:9px}.lp-op-card{min-height:88px}.lp-op-icon{width:40px;height:40px}.lp-workflow{padding:55px 0 43px}.lp-workflow h2{font-size:29px}.lp-orbit{height:410px;margin:0 -8px;background:none}.lp-rings{width:250px;height:250px;box-shadow:0 0 0 34px #fafafa,0 0 0 35px #eee,0 0 0 68px #fafafa,0 0 0 69px #eee;transform:none}.lp-globe{width:150px;height:150px}.lp-step{font-size:10px;gap:5px}.lp-step.s1{left:1%;top:10%}.lp-step.s2{left:0;bottom:10%}.lp-step.s3{right:0;top:10%}.lp-step.s4{right:0;bottom:10%}.lp-workflow-copy{font-size:11px;padding:0 8px}.lp-workflow-copy br{display:none}.lp-three{padding-top:45px}.lp-three h2{font-size:32px;margin-bottom:23px}.lp-three-grid{grid-template-columns:1fr;gap:11px}.lp-three-card{padding:10px 10px 16px}.lp-preview{height:210px}.lp-three-card p{min-height:0}.lp-compare{padding-top:54px;padding-bottom:51px}.lp-compare h2{font-size:31px;margin-bottom:19px}.lp-table-scroll table{min-width:690px}.lp-banner{padding:23px 17px;align-items:flex-start;flex-direction:column;clip-path:polygon(0 6%,4% 6%,4% 0,12% 0,12% 4%,88% 4%,88% 0,96% 0,96% 7%,100% 7%,100% 94%,96% 94%,96% 100%,5% 100%,5% 95%,0 95%)}.lp-banner b{font-size:17px}.lp-banner span{font-size:11px;line-height:1.5}.lp-closing{padding:61px 0 57px}.lp-closing h2{font-size:39px;letter-spacing:-2.2px}.lp-closing .lp-highlight{letter-spacing:-2px}.lp-closing p{font-size:12px;line-height:1.5}.lp-closing-actions{flex-direction:column;gap:13px}.lp-footer{padding-top:39px}.lp-footer-main{grid-template-columns:1fr 1fr;gap:32px 16px;padding-bottom:26px}.lp-footer-main>.lp-brand{grid-column:1 / -1}.lp-footer-bottom{flex-direction:column;font-size:8px}.lp-toast{width:calc(100% - 30px);white-space:normal;text-align:center}}
 @media(max-width:380px){.lp-brand b{font-size:13px}.lp-brand small{font-size:8px}.lp-launch{font-size:9px;padding:0 7px}.lp-hero h1{font-size:43px}.lp-search input{font-size:11px}.lp-tool-row{column-gap:6px}.lp-step{font-size:9px}.lp-footer-main{grid-template-columns:1fr 1fr}}
 @media(prefers-reduced-motion:reduce){.landing *, .landing *:before,.landing *:after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
+
+/* Reference-matched pixel atmosphere and compact navigation breakpoint. */
+.lp-clouds{opacity:.68;background:radial-gradient(ellipse at 12% 33%,rgba(103,122,255,.28),transparent 25%),radial-gradient(ellipse at 82% 66%,rgba(83,105,250,.24),transparent 25%),radial-gradient(ellipse at 55% 11%,rgba(16,35,210,.2),transparent 29%),repeating-conic-gradient(from 0deg at 18% 45%,rgba(107,128,255,.21) 0% 25%,transparent 0% 50%) 0 0/12px 12px,repeating-conic-gradient(from 0deg at 78% 62%,rgba(108,128,255,.17) 0% 25%,transparent 0% 50%) 0 0/12px 12px;mask-image:radial-gradient(ellipse at 13% 45%,#000 0%,transparent 46%),radial-gradient(ellipse at 82% 61%,#000 0%,transparent 43%);mask-composite:add}
+.lp-hero:before,.lp-closing:before{display:none}
+.lp-op-icon{position:relative;border:1px solid #e2e2e2}
+.lp-op-icon:before{content:'';position:absolute;inset:-4px;pointer-events:none;background:linear-gradient(#aaa,#aaa) left top/5px 1px no-repeat,linear-gradient(#aaa,#aaa) left top/1px 5px no-repeat,linear-gradient(#aaa,#aaa) right top/5px 1px no-repeat,linear-gradient(#aaa,#aaa) right top/1px 5px no-repeat,linear-gradient(#aaa,#aaa) left bottom/5px 1px no-repeat,linear-gradient(#aaa,#aaa) left bottom/1px 5px no-repeat,linear-gradient(#aaa,#aaa) right bottom/5px 1px no-repeat,linear-gradient(#aaa,#aaa) right bottom/1px 5px no-repeat}
+.lp-table-scroll .lp-agnes-col{background:#fff;color:#111;border-left:1px solid #111;border-right:1px solid #111;position:relative;z-index:1}
+.lp-table-scroll th.lp-agnes-col{background:#010101;color:#fff;border-color:#010101}
+.lp-table-scroll tbody tr:last-child .lp-agnes-col{border-bottom:1px solid #111}
+.lp-banner{background-color:#0b21e2;background-image:radial-gradient(ellipse at 12% 10%,rgba(99,120,255,.22),transparent 26%),radial-gradient(ellipse at 88% 82%,rgba(79,99,243,.24),transparent 28%),linear-gradient(110deg,#0614bd,#2439e7)}
+@media(max-width:760px){
+  .lp-header>.lp-launch{display:none}
+  .lp-header{justify-content:space-between}
+  .lp-menu{display:block;width:38px;height:38px;background:transparent;border:1px solid rgba(255,255,255,.38);color:#fff;font-size:18px;margin-left:auto}
+  .lp-nav{display:none;position:absolute;top:66px;left:-18px;right:-18px;padding:12px 18px;background:#0918bd;border-bottom:1px solid rgba(255,255,255,.2);flex-direction:column;gap:0}
+  .lp-nav.open{display:flex}
+  .lp-nav a{padding:12px 4px;border-bottom:1px solid rgba(255,255,255,.12)}
+  .lp-directory-head{display:block}
+  .lp-directory-head>div:first-child{margin-bottom:28px}
+  .lp-directory h2{font-size:38px;letter-spacing:-1.8px}
+  .lp-pixel-edge{height:80px}
+  .edge-blue{height:64px}
+  .edge-black{height:65px}
+  .lp-op-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .lp-op-card{min-height:96px;padding:12px}
+  .lp-op-icon{width:50px;height:50px}
+  .lp-table-scroll table{min-width:720px}
+}
+@media(max-width:520px){.lp-op-grid{grid-template-columns:1fr}.lp-op-card{min-height:92px}}
+
+/* The reference’s blue pixel field drifts slowly and responds to pointer movement. */
+.lp-clouds{opacity:1;background:radial-gradient(ellipse at 14% 36%,rgba(95,116,255,.32),transparent 28%),radial-gradient(ellipse at 82% 65%,rgba(79,101,244,.28),transparent 30%),radial-gradient(ellipse at 54% 8%,rgba(36,55,218,.22),transparent 36%);mask-image:none;animation:cloud-atmosphere 18s ease-in-out infinite alternate}
+.lp-clouds:before,.lp-clouds:after{content:'';position:absolute;inset:-12px;pointer-events:none;will-change:transform,background-position,opacity;transition:transform .42s cubic-bezier(.2,.7,.2,1)}
+.lp-clouds:before{opacity:.53;background:repeating-conic-gradient(from 0deg at 16% 43%,rgba(139,153,255,.5) 0 25%,transparent 0 50%) 0 0/12px 12px,repeating-conic-gradient(from 0deg at 82% 62%,rgba(118,136,255,.42) 0 25%,transparent 0 50%) 0 0/12px 12px;mask-image:radial-gradient(ellipse at 14% 43%,#000 0 15%,transparent 46%),radial-gradient(ellipse at 82% 62%,#000 0 12%,transparent 42%);mask-composite:add;transform:translate3d(var(--parallax-x,0px),var(--parallax-y,0px),0);animation:pixel-cloud-shift 16s steps(16,end) infinite alternate}
+.lp-clouds:after{opacity:.36;background:repeating-linear-gradient(0deg,transparent 0 17px,rgba(128,144,255,.5) 17px 19px,transparent 19px 29px),repeating-linear-gradient(90deg,transparent 0 25px,rgba(128,144,255,.35) 25px 28px,transparent 28px 43px);mask-image:radial-gradient(ellipse at 10% 36%,#000 0 8%,transparent 35%),radial-gradient(ellipse at 87% 69%,#000 0 9%,transparent 38%);mask-composite:add;transform:translate3d(var(--parallax-far-x,0px),var(--parallax-far-y,0px),0);animation:pixel-dash-fade 9s steps(9,end) infinite alternate}
+@keyframes cloud-atmosphere{from{transform:translate3d(-6px,0,0);opacity:.78}to{transform:translate3d(6px,-5px,0);opacity:1}}
+@keyframes pixel-cloud-shift{0%{background-position:0 0,0 0;opacity:.34}50%{background-position:6px -4px,-5px 4px;opacity:.58}100%{background-position:12px 6px,-10px 8px;opacity:.4}}
+@keyframes pixel-dash-fade{0%{background-position:0 0,0 0;opacity:.16}45%{background-position:0 8px,6px 0;opacity:.45}100%{background-position:0 16px,12px 0;opacity:.22}}
+@media(prefers-reduced-motion:reduce){.lp-clouds,.lp-clouds:before,.lp-clouds:after{animation:none!important;transition:none!important;transform:none!important}}
+
+.lp-pixel-field{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;image-rendering:pixelated;image-rendering:crisp-edges}
+.lp-hero-content,.lp-trusted,.lp-closing .lp-container,.lp-three .lp-container,.lp-banner>div,.lp-banner>button{position:relative;z-index:1}
+.lp-operators{position:relative}
+.lp-grid-critter{position:absolute;z-index:2;top:46px;left:42%;width:4px;height:4px;background:#0b21e2;pointer-events:none;box-shadow:4px 0 #0b21e2,12px 0 #0b21e2,0 4px #0b21e2,8px 4px #6d7aee,16px 4px #0b21e2,4px 8px #0b21e2,12px 8px #0b21e2,0 12px #0b21e2,8px 12px #2337e5,16px 12px #0b21e2,4px 16px #0b21e2,12px 16px #0b21e2;animation:critter-roam 16s linear infinite}
+.lp-globe .shade-0{animation:globe-shimmer 2.8s steps(2,end) infinite}
+.lp-globe .shade-1{animation:globe-shimmer 3.6s steps(2,end) infinite reverse}
+.lp-globe .shade-2{animation:globe-shimmer 4.2s steps(3,end) infinite}
+@keyframes globe-shimmer{0%,100%{opacity:.95}50%{opacity:.42}}
+@keyframes critter-roam{0%{top:46px;left:38%}25%{top:46px;left:90%}50%{top:72%;left:90%}75%{top:72%;left:2%}100%{top:46px;left:38%}}
+@media(prefers-reduced-motion:reduce){.lp-grid-critter,.lp-globe .shade-0,.lp-globe .shade-1,.lp-globe .shade-2{animation:none!important}}
+.lp-clouds:before{opacity:.43;mask-image:radial-gradient(ellipse at 12% 41%,#000 0 7%,transparent 32%),radial-gradient(ellipse at 86% 64%,#000 0 7%,transparent 33%);mask-composite:add}
+.lp-clouds:after{opacity:.35;background:repeating-linear-gradient(90deg,rgba(142,157,255,.55) 0 14px,transparent 14px 27px) 5% 27%/190px 2px no-repeat,repeating-linear-gradient(90deg,rgba(142,157,255,.42) 0 18px,transparent 18px 34px) 88% 57%/220px 2px no-repeat,repeating-linear-gradient(90deg,rgba(142,157,255,.46) 0 12px,transparent 12px 25px) 28% 83%/164px 2px no-repeat;mask-image:none;animation:pixel-dash-fade 9s steps(9,end) infinite alternate}
+@keyframes pixel-dash-fade{0%{background-position:5% 27%,88% 57%,28% 83%;opacity:.16}45%{background-position:8% 31%,84% 60%,32% 80%;opacity:.4}100%{background-position:11% 25%,80% 65%,36% 86%;opacity:.19}}
+.lp-clouds:before{mask-image:radial-gradient(ellipse 25% 32% at 9% 42%,#000 0 42%,transparent 100%),radial-gradient(ellipse 22% 30% at 91% 64%,#000 0 40%,transparent 100%),radial-gradient(ellipse 18% 20% at 65% 31%,#000 0 24%,transparent 100%);mask-composite:add}
+.lp-clouds:before{mask-image:none;clip-path:ellipse(27% 32% at 13% 44%);opacity:.42}
+.lp-clouds:after{clip-path:ellipse(25% 29% at 87% 62%);opacity:.28}
+.lp-clouds{opacity:.78;background:radial-gradient(ellipse at 14% 36%,rgba(95,116,255,.16),transparent 28%),radial-gradient(ellipse at 82% 65%,rgba(79,101,244,.14),transparent 30%),radial-gradient(ellipse at 54% 8%,rgba(36,55,218,.12),transparent 36%)}
+.lp-clouds:before{clip-path:ellipse(21% 27% at 10% 42%);background:repeating-conic-gradient(from 0deg at 16% 43%,rgba(139,153,255,.32) 0 25%,transparent 0 50%) 0 0/12px 12px,repeating-conic-gradient(from 0deg at 82% 62%,rgba(118,136,255,.28) 0 25%,transparent 0 50%) 0 0/12px 12px;animation:pixel-cloud-shift 18s steps(14,end) infinite alternate}
+.lp-clouds:after{clip-path:ellipse(20% 23% at 90% 62%);opacity:.18}
+@keyframes pixel-cloud-shift{0%{background-position:0 0,0 0;opacity:.14}50%{background-position:6px -4px,-5px 4px;opacity:.24}100%{background-position:12px 6px,-10px 8px;opacity:.17}}
+@keyframes pixel-dash-fade{0%{background-position:5% 27%,88% 57%,28% 83%;opacity:.05}45%{background-position:8% 31%,84% 60%,32% 80%;opacity:.16}100%{background-position:11% 25%,80% 65%,36% 86%;opacity:.07}}
+.lp-pixel-field{position:absolute;inset:0;z-index:-1;display:block;width:100%;height:100%;pointer-events:none;image-rendering:pixelated}
+.lp-three,.lp-banner{isolation:isolate}
+.lp-hero>.lp-pixel-field{opacity:.3}
+.lp-closing>.lp-pixel-field{opacity:.32}
+.lp-three>.lp-pixel-field{opacity:.26}
+.lp-banner>.lp-pixel-field{opacity:.22}
