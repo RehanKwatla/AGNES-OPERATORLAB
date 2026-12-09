@@ -72,3 +72,17 @@
 .lp-hero>.lp-pixel-field,.lp-closing>.lp-pixel-field{inset:-24px;width:calc(100% + 48px);height:calc(100% + 48px);transform:translate3d(var(--parallax-x,0px),var(--parallax-y,0px),0);transition:transform .18s ease-out}
 @media(prefers-reduced-motion:reduce){.lp-hero>.lp-pixel-field,.lp-closing>.lp-pixel-field{transform:none;transition:none}}
 .lp-three,.lp-banner{isolation:isolate}
+
+/* Reference-matched pixel dissolve at the boundary of each blue section. */
+.lp-pixel-edge{position:relative;z-index:1;display:block;width:100%;height:90px;overflow:hidden;background-repeat:no-repeat}
+.lp-pixel-edge>canvas{position:absolute;inset:0;display:block;width:100%;height:100%;image-rendering:pixelated}
+@media(max-width:700px){.lp-pixel-edge{height:60px}}
+
+/* Smaller, quieter tiles for the workflow globe; let the sphere follow the pointer. */
+.lp-globe{grid-template-columns:repeat(25,1fr);grid-template-rows:repeat(25,1fr);translate:var(--orbit-x,0px) var(--orbit-y,0px);transition:translate .18s ease-out}
+.lp-globe i{opacity:.72}
+.lp-globe .shade-0{background:#2639e2}
+.lp-globe .shade-1{background:#3043e3}
+.lp-globe .shade-2{background:#3a4ce5}
+@keyframes globe-shimmer{0%,100%{opacity:.72}50%{opacity:.5}}
+@media(prefers-reduced-motion:reduce){.lp-globe{transition:none}}
