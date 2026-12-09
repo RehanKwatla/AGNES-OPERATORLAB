@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity, AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, Bell, BookOpen,
   Box, Check, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Clock3, Code2,
@@ -7,7 +7,7 @@ import {
   SlidersHorizontal, Sparkles, Upload, X, Zap, type LucideIcon
 } from 'lucide-react'
 
-type Page = 'Dashboard'|'Projects'|'Operator Workspace'|'AI Analysis'|'Optimization Workspace'|'Execution Monitor'|'Verification Center'|'Benchmark Lab'|'Experiment History'|'Settings'
+type Page = 'Landing'|'Dashboard'|'Projects'|'Operator Workspace'|'AI Analysis'|'Optimization Workspace'|'Execution Monitor'|'Verification Center'|'Benchmark Lab'|'Experiment History'|'Settings'
 const nav: {label: Page; icon: LucideIcon; group: string}[] = [
   {label:'Dashboard',icon:Grid2X2,group:'WORKSPACE'}, {label:'Projects',icon:Layers3,group:'WORKSPACE'},
   {label:'Operator Workspace',icon:Code2,group:'OPTIMIZE'}, {label:'AI Analysis',icon:Sparkles,group:'OPTIMIZE'},
@@ -38,7 +38,7 @@ const activity = [
 ]
 
 function App() {
-  const [page,setPage] = useState<Page>('Dashboard')
+  const [page,setPage] = useState<Page>('Landing')
   const [mobileNav,setMobileNav] = useState(false)
   const [toast,setToast] = useState('')
   const [search,setSearch] = useState('')
@@ -67,10 +67,12 @@ function App() {
   const createProject = () => { if(!projectName.trim()) return; setProjects([projectName.trim(),...projects]);setProjectName('');setModal(false);showToast('Project created');go('Projects') }
   const currentGroup = (g:string) => nav.filter(n=>n.group===g)
 
+  if(page==='Landing') return <Landing onLaunch={()=>{setPage('Dashboard');window.scrollTo({top:0})}} onWorkspace={()=>{setPage('Operator Workspace');window.scrollTo({top:0})}} />
+
   return <div className="app-shell">
     <aside className={`sidebar ${mobileNav?'sidebar-open':''}`}>
       <div className="brand"><div className="agnes-mark" aria-hidden="true"><i/><i/><i/><i/><i/><i/><i/><i/><i/></div><div className="brand-type"><strong>AGNES</strong><span>OPERATORLAB</span></div><button className="icon-button mobile-close" aria-label="Close navigation" onClick={()=>setMobileNav(false)}><X size={17}/></button></div>
-      <div className="workspace-select"><div className="workspace-avatar">A</div><div className="workspace-meta"><b>Atlas Research</b><small>Team workspace</small></div><ChevronDown size={14}/></div>
+      <button className="workspace-select" onClick={()=>setPage('Landing')} aria-label="Return to AGNES OperatorLab home"><div className="workspace-avatar">A</div><div className="workspace-meta"><b>Atlas Research</b><small>Team workspace</small></div><ChevronDown size={14}/></button>
       <div className="sidebar-scroll">{['WORKSPACE','OPTIMIZE','VALIDATE','SYSTEM'].map(group=><div className="nav-group" key={group}><div className="nav-label">{group}</div>{currentGroup(group).map(item=>{const Icon=item.icon;return <button key={item.label} className={`nav-item ${page===item.label?'active':''}`} onClick={()=>go(item.label)}><Icon size={16} strokeWidth={1.8}/><span>{item.label}</span>{item.label==='Execution Monitor'&&runState==='running'&&<i className="nav-live"/>}</button>})}</div>)}</div>
       <div className="sidebar-bottom"><div className="usage-label"><span>MONTHLY COMPUTE</span><b>68%</b></div><div className="usage-track"><i/></div><div className="usage-note">6,820 / 10,000 core-hours</div><button className="user-row" onClick={()=>go('Settings')}><div className="user-avatar">RK</div><div><b>Rehan Khan</b><small>Pro plan</small></div><MoreHorizontal size={18}/></button></div>
     </aside>
@@ -93,6 +95,54 @@ function App() {
     </main>
     {modal&&<div className="modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setModal(false)}}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="create-title"><div className="modal-head"><div><small>NEW WORKSPACE ITEM</small><h2 id="create-title">Create project</h2></div><button className="icon-button" aria-label="Close dialog" onClick={()=>setModal(false)}><X size={17}/></button></div><label className="field-label" htmlFor="project-name">Project name</label><input id="project-name" className="text-field" autoFocus placeholder="e.g. Fluid dynamics solver" value={projectName} onChange={e=>setProjectName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&createProject()}/><p className="field-hint">Projects keep operators, experiments, and verification results together.</p><div className="modal-actions"><button className="button button-quiet" onClick={()=>setModal(false)}>Cancel</button><button className="button button-primary" onClick={createProject} disabled={!projectName.trim()}><Plus size={15}/> Create project</button></div></section></div>}
     {toast&&<div className="toast" role="status"><Check size={15}/>{toast}</div>}
+  </div>
+}
+
+const landingOps = [
+  {name:'Blocked GEMM',group:'Matrix',detail:'Cache-aware dense matrix multiplication',tag:'MATRIX · O(n³)',symbol:'▦'},
+  {name:'Sparse GEMM',group:'Matrix',detail:'Sparse matrix multiplication · CSR',tag:'SPARSE · CSR',symbol:'▤'},
+  {name:'Batched GEMM',group:'Matrix',detail:'Grouped matrix products across batches',tag:'BATCH · GPU',symbol:'▧'},
+  {name:'Tiled attention',group:'Neural',detail:'Memory-efficient scaled dot product',tag:'NEURAL · GPU',symbol:'◈'},
+  {name:'Flash attention',group:'Neural',detail:'Fused attention with tiled memory access',tag:'NEURAL · FUSED',symbol:'◉'},
+  {name:'Layer normalization',group:'Neural',detail:'Stable normalization across feature axes',tag:'NEURAL · VECTOR',symbol:'⊙'},
+  {name:'Radix-4 FFT',group:'Signal',detail:'Factorized fast Fourier transform',tag:'SIGNAL · O(n log n)',symbol:'⌁'},
+  {name:'2D FFT',group:'Signal',detail:'Separable transform for image workloads',tag:'SIGNAL · 2D',symbol:'▦'},
+  {name:'FIR convolution',group:'Signal',detail:'Windowed finite impulse response filter',tag:'SIGNAL · FIR',symbol:'∿'},
+  {name:'Tree reduction',group:'Vector',detail:'Parallel reduction with stable accumulation',tag:'VECTOR · SIMD',symbol:'⊞'},
+  {name:'Prefix scan',group:'Vector',detail:'Parallel inclusive and exclusive scan',tag:'VECTOR · SCAN',symbol:'⇶'},
+  {name:'Dot product',group:'Vector',detail:'Fused multiply and accumulate reduction',tag:'VECTOR · FMA',symbol:'·'},
+  {name:'Stencil 3D',group:'Stencil',detail:'Local neighborhood updates on a grid',tag:'STENCIL · 3D',symbol:'▧'},
+  {name:'Finite difference',group:'Stencil',detail:'Grid-based derivatives with fixed spacing',tag:'STENCIL · PDE',symbol:'▥'},
+  {name:'Laplacian 3D',group:'Stencil',detail:'3D second derivative over a voxel grid',tag:'STENCIL · 3D',symbol:'▦'},
+]
+const demoQueries = ['Find the bottleneck in a 4096 × 4096 matrix multiply','Compare tiled and baseline attention kernels','Verify FFT output within 1e−6 tolerance','Optimize sparse CSR traversal for cache locality']
+function Landing({onLaunch,onWorkspace}:{onLaunch:()=>void,onWorkspace:()=>void}) {
+  const [query,setQuery]=useState(''); const [queryIndex,setQueryIndex]=useState(0); const [typedPrompt,setTypedPrompt]=useState(''); const [filter,setFilter]=useState('All'); const [mobileOpen,setMobileOpen]=useState(false); const [notice,setNotice]=useState(''); const [copied,setCopied]=useState(false)
+  useEffect(()=>{if(window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;let alive=true;let i=0;let deleting=false;let timer:number;const tick=()=>{if(!alive)return;const word=demoQueries[queryIndex];if(!deleting){i++;setTypedPrompt(word.slice(0,i));if(i>=word.length){deleting=true;timer=window.setTimeout(tick,1800);return}}else{i--;setTypedPrompt(word.slice(0,i));if(i<=0){deleting=false;setQueryIndex(n=>(n+1)%demoQueries.length)}}timer=window.setTimeout(tick,deleting?18:38)};timer=window.setTimeout(tick,700);return()=>{alive=false;window.clearTimeout(timer)}},[queryIndex])
+  const flash=(text:string)=>{setNotice(text);window.setTimeout(()=>setNotice(''),2800)}
+  const copy=async()=>{try{await navigator.clipboard.writeText('agnes init --profile numerical-operator');setCopied(true);flash('Setup command copied');window.setTimeout(()=>setCopied(false),1800)}catch{flash('Clipboard access unavailable')}}
+  const visible=landingOps.filter(o=>filter==='All'||o.group===filter)
+  const submit=(e:React.FormEvent)=>{e.preventDefault();if(!query.trim()){flash('Enter a workload prompt to preview it locally');return}flash('Local demo only · opening the operator workspace');setTimeout(onWorkspace,650)}
+  const links=[['Operators','#operators'],['Workflow','#workflow'],['Benchmarks','#benchmarks'],['Docs','#docs']]
+  return <div className="landing">
+    <section className="lp-hero" id="top"><div className="lp-clouds" aria-hidden="true"/><header className="lp-header"><a className="lp-brand" href="#top" aria-label="AGNES OperatorLab home"><span className="lp-mark">▦</span><span><b>AGNES</b><small>OPERATORLAB</small></span></a><button className="lp-menu" onClick={()=>setMobileOpen(v=>!v)} aria-label="Toggle navigation">☰</button><nav className={mobileOpen?'lp-nav open':'lp-nav'}>{links.map(([label,href])=><a key={label} href={href} onClick={()=>setMobileOpen(false)}>{label}</a>)}</nav><button className="lp-launch" onClick={onLaunch}>Launch workspace <ArrowUpRight size={15}/></button></header>
+      <div className="lp-hero-content"><div className="lp-eyebrow"><i/> NUMERICAL OPERATOR OPTIMIZATION</div><h1>Better operators<br/>for <span className="lp-highlight">AI workloads</span></h1><p className="lp-subtitle">Find bottlenecks, compare optimized candidates, and verify numerical accuracy.</p><div className="lp-command-label">Start from your terminal</div><div className="lp-command"><code><span>$</span> agnes init --profile numerical-operator</code><button onClick={copy} aria-label="Copy setup command">{copied?<Check size={17}/>:<Copy size={16}/>}</button></div><div className="lp-tool-row"><span>Works with</span><b>⌘ Python</b><b>◈ NumPy</b><b>◇ PyTorch</b><b>⌬ CUDA</b></div>
+        <form className="lp-search-frame" onSubmit={submit}><span className="lp-corner tl">+</span><span className="lp-corner tr">+</span><span className="lp-corner bl">+</span><span className="lp-corner br">+</span><div className="lp-search"><span className="lp-search-icon">⌁</span><input aria-label="Describe a numerical workload" value={query} onChange={e=>setQuery(e.target.value)} placeholder={typedPrompt||'Describe a numerical workload to optimize'}/><button aria-label="Preview workload"><ArrowRight size={19}/></button></div></form><div className="lp-try"><span>TRY A WORKLOAD</span>{['Matrix multiply','Attention kernel','FFT transform','Sparse reduction'].map((q,i)=><button key={q} onClick={()=>{setQuery(demoQueries[i]);setQueryIndex(i)}}>{q}</button>)}</div>
+      </div><div className="lp-trusted"><span>BUILT FOR NUMERICAL WORKLOADS</span><div className="lp-marquee"><div className="lp-marquee-track">{['Python','NumPy','PyTorch','JAX','CUDA','OpenMP','Eigen','Python','NumPy','PyTorch','JAX','CUDA','OpenMP','Eigen'].map((s,i)=><b key={i}>{s}</b>)}</div></div></div><div className="lp-hero-bottom-rail"/>
+    </section>
+    <div className="lp-pixel-edge edge-white" aria-hidden="true"/>
+    <section className="lp-section lp-directory" id="operators"><div className="lp-container"><div className="lp-directory-head"><div><div className="lp-kicker">OPERATOR CATALOG</div><h2>Operators<br/>for real workloads</h2><div className="lp-metrics"><div><b>15</b><span>Operator kernels</span></div><div><b>04</b><span>Analysis stages</span></div></div><button className="lp-dark-button" onClick={onWorkspace}>Explore operators <ArrowUpRight size={15}/></button></div><div className="lp-operators"><div className="lp-filters">{['All','Matrix','Neural','Signal','Vector','Stencil'].map(f=><button className={filter===f?'active':''} onClick={()=>setFilter(f)} key={f}>{f}</button>)}</div><div className="lp-op-grid">{visible.map(o=><button className="lp-op-card" key={o.name} onClick={onWorkspace}><span className="lp-op-icon">{o.symbol}</span><span className="lp-op-copy"><b>{o.name}</b><small>{o.detail}</small><code>{o.tag}</code></span><ArrowUpRight size={15}/></button>)}</div><p className="lp-local-note">Catalog examples · analysis and performance values are simulated locally.</p></div></div></div></section>
+    <section className="lp-section lp-workflow" id="workflow"><div className="lp-container"><div className="lp-kicker">A REPEATABLE ENGINEERING LOOP</div><h2>From workload to verified candidate</h2><div className="lp-orbit"><div className="lp-rings"/><div className="lp-globe" aria-hidden="true">{Array.from({length:169},(_,i)=>{const x=i%13,y=Math.floor(i/13),inside=(x-6)**2+(y-6)**2<39;return <i key={i} className={inside&&((i*17+x*y)%5!==0)?`shade-${(x+y+i)%4}`:''}/>})}</div><div className="lp-step s1"><b>01</b><span>Configure workload</span></div><div className="lp-step s2"><b>02</b><span>Analyze bottlenecks</span></div><div className="lp-step s3"><b>03</b><span>Optimize candidate</span></div><div className="lp-step s4"><b>04</b><span>Verify accuracy</span></div></div><p className="lp-workflow-copy">A clear path from baseline behavior to a measured, tolerance-checked candidate.<br/>All demo results stay in this browser session.</p></div></section>
+    <div className="lp-pixel-edge edge-blue" aria-hidden="true"/>
+    <section className="lp-section lp-three" id="benchmarks"><div className="lp-container"><div className="lp-kicker">OPERATORLAB WORKFLOW</div><h2>Optimize in 3 steps</h2><div className="lp-three-grid">{[
+      ['01 / DEFINE','Describe the workload','Set dimensions, data type, objective, and numerical tolerance.','INPUT · MATRIX 4096 × 4096'],['02 / ANALYZE','Inspect the bottleneck','Review memory behavior, candidate kernels, and simulated profiling signals.','LOCAL PROFILE · SIMULATED'],['03 / VERIFY','Compare and verify','Compare candidate runtime estimates and check output against tolerance.','ERROR · 2.1e−7 / LIMIT 1e−6']
+    ].map((s,i)=><article className="lp-three-card" key={s[0]}><div className="lp-preview"><div className="lp-preview-head"><span>{s[0]}</span><i/><i/><i/></div>{i===0?<div className="lp-form-preview"><span>Operator</span><b>Blocked GEMM</b><span>Dimensions</span><b>4096 × 4096</b><div className="lp-blue-line"/></div>:i===1?<div className="lp-bars">{[42,64,51,78,57,92,68,84,49,73,60,95].map((h,j)=><i key={j} style={{height:`${h}%`}}/>)}</div>:<div className="lp-verify"><b>BASELINE <span>1.00×</span></b><b>CANDIDATE <span>1.84×</span></b><b>TOLERANCE <span>PASS</span></b></div>}</div><div className="lp-step-label">STEP {i+1}</div><h3>{s[1]}</h3><p>{s[2]}</p><code>{s[3]}</code></article>)}</div><p className="lp-sim-disclaimer">Illustrative interface · these values are sample data, not measured performance.</p></div></section>
+    <div className="lp-pixel-edge edge-white" aria-hidden="true"/>
+    <section className="lp-section lp-compare"><div className="lp-container"><div className="lp-kicker">ENGINEERING TRADE-OFFS</div><h2>Designed for the optimization loop</h2><div className="lp-table-scroll"><table><thead><tr><th>CAPABILITY</th><th>Manual tuning</th><th>General profiler</th><th className="lp-agnes-col">AGNES OperatorLab</th></tr></thead><tbody>{[['Candidate comparison','Manual notes','Profiling views','Side-by-side runs'],['Numerical tolerance','Manual test setup','Usually external','Explicit verification'],['Workload configuration','Per-project scripts','Tool-specific','Reusable operator setup'],['Result history','Local files','Profiler sessions','Experiment workspace']].map(row=><tr key={row[0]}>{row.map((c,i)=><td className={i===3?'lp-agnes-col':''} key={c}>{c}</td>)}</tr>)}</tbody></table></div><p className="lp-sim-disclaimer">Capabilities shown describe the current demo interface. Optimization execution is simulated locally.</p><div className="lp-banner"><div><b>Bring your next workload into focus</b><span>Configure, inspect, compare, and verify in one engineering workspace.</span></div><button onClick={onLaunch}>Launch workspace <ArrowUpRight size={15}/></button></div></div></section>
+    <div className="lp-pixel-edge edge-blue" aria-hidden="true"/>
+    <section className="lp-closing" id="docs"><div className="lp-clouds" aria-hidden="true"/><div className="lp-container"><div className="lp-kicker">AGNES OPERATORLAB</div><h2>Make numerical work<br/><span className="lp-highlight">measurably better</span></h2><p>Start with a workload. Leave with a candidate you can inspect and verify.</p><div className="lp-command closing-command"><code><span>$</span> agnes init --profile numerical-operator</code><button onClick={copy} aria-label="Copy setup command">{copied?<Check size={17}/>:<Copy size={16}/>}</button></div><div className="lp-closing-actions"><button onClick={onLaunch}>Launch workspace <ArrowUpRight size={15}/></button><a href="#workflow">Read the workflow <ArrowRight size={14}/></a></div></div></section><div className="lp-pixel-edge edge-black" aria-hidden="true"/>
+    <footer className="lp-footer"><div className="lp-container"><div className="lp-footer-main"><a className="lp-brand" href="#top"><span className="lp-mark">▦</span><span><b>AGNES</b><small>OPERATORLAB</small></span></a><div><b>PRODUCT</b><a href="#operators">Operators</a><a href="#workflow">Workflow</a><a href="#benchmarks">Benchmarks</a></div><div><b>WORKSPACE</b><button onClick={onLaunch}>Launch workspace</button><a href="#docs">Documentation</a></div><div><b>ABOUT</b><a href="#top">Numerical optimization</a><a href="mailto:support@agnesoperatorlab.dev">Contact</a></div></div><div className="lp-footer-bottom"><span>© 2026 AGNES OPERATORLAB</span><span>LOCAL DEMO ENVIRONMENT · PERFORMANCE VALUES ARE ILLUSTRATIVE</span></div></div></footer>
+    {notice&&<div className="lp-toast" role="status">{notice}</div>}
   </div>
 }
 
