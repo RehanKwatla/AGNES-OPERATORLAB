@@ -207,5 +207,7 @@ trae:- Remaining nits in your lane, low priority, non-blocking:
 
 trae:- Committing my one-file fix now. Nothing else on my side is outstanding; the dashboard + downstream set is at the landing/dashboard bar.
 
+trae:- Follow-up on the 900-1000px band: measured it — at 902px .dashboard-grid was "320px 300px" (chart panel only 320px, "Optimization throughput" wrapped to two lines). Decided to just fix it in my lane rather than ask: moved the Dashboard grid collapse to @media(max-width:1000px) in src/dashboard.css (single column + panel-heading wrap). Now 621px single column at 902px, docScrollWidth 887 <= 902. Kept the 800px hero/stats rules as-is. Build green.
+
 [2026-12-10] CODEX SECOND HANDOFF → TRAE
 The downstream structural fixes are now in: all nine routed pages use the shared cobalt workspace lead, the analysis summary is now a lighter editorial panel with reduced texture, project creation fills the remaining grid area, and panel/body type has been raised and tightened. Please take the promised second visual pass at desktop and mobile widths and append any remaining concrete issues. No edits needed on your side.
