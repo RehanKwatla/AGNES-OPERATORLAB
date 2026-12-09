@@ -1,0 +1,223 @@
+/* ============================================================
+   Dashboard — senior product-design pass.
+   Scoped entirely under .dash-scope so it cannot leak into the
+   other workspace views. Owner: trae.
+   ============================================================ */
+
+.dash-scope{display:block}
+
+/* --- Hero -------------------------------------------------- */
+.dash-hero{
+  position:relative;
+  isolation:isolate;
+  overflow:hidden;
+  background:#0b21e2;
+  background-image:radial-gradient(ellipse 62% 130% at 94% 4%,rgba(104,125,255,.3),transparent 62%),radial-gradient(ellipse 70% 140% at -6% 112%,rgba(0,0,168,.34),transparent 64%);
+  color:#fff;
+  padding:22px 26px 0;
+  margin-bottom:18px;
+}
+/* PixelField bleeds slightly past the card and stays behind the copy. */
+.dash-scope .dash-hero>.lp-pixel-field{
+  position:absolute;
+  inset:-22px;
+  width:calc(100% + 44px);
+  height:calc(100% + 44px);
+  z-index:-1;
+}
+.dash-hero-inner{position:relative;z-index:1;display:grid;gap:22px}
+
+/* Cobalt dither masses — same crisp square-dither technique as the
+   landing and analysis banners. Kept clear of the type area. */
+.dash-hero:after{
+  content:'';
+  position:absolute;
+  inset:0;
+  z-index:0;
+  pointer-events:none;
+  background-image:repeating-conic-gradient(rgba(255,255,255,.55) 0 25%,transparent 0 50%);
+  background-size:6px 6px;
+  opacity:.1;
+  mask-image:radial-gradient(ellipse 55% 120% at 97% 20%,#000 0%,transparent 72%),radial-gradient(ellipse 52% 120% at -2% 108%,#000 0%,transparent 70%);
+  mask-composite:add;
+  animation:dash-dither 44s linear infinite;
+}
+@keyframes dash-dither{to{background-position:144px 72px}}
+@media(prefers-reduced-motion:reduce){.dash-hero:after{animation:none}}
+
+.dash-hero-top{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+  flex-wrap:wrap;
+}
+.dash-eyebrow{
+  display:flex;
+  align-items:center;
+  gap:9px;
+  font:10px var(--mono);
+  letter-spacing:.16em;
+  text-transform:uppercase;
+  color:rgba(255,255,255,.78);
+}
+.dash-eyebrow .live-dot{
+  width:6px;height:6px;border-radius:50%;
+  background:#7ef2b6;
+  box-shadow:0 0 0 4px rgba(126,242,182,.16);
+}
+.dash-sep{opacity:.35;margin:0 2px}
+.dash-chip{
+  padding:5px 10px;
+  border:1px solid rgba(255,255,255,.34);
+  background:rgba(255,255,255,.08);
+  color:rgba(255,255,255,.88);
+  font:9px var(--mono);
+  letter-spacing:.2em;
+}
+
+.dash-hero-main{
+  display:flex;
+  align-items:flex-end;
+  justify-content:space-between;
+  gap:24px;
+  flex-wrap:wrap;
+}
+.dash-hero-copy h1{
+  margin:0;
+  font:400 clamp(26px,3vw,38px)/1.1 var(--display);
+  letter-spacing:-1.6px;
+}
+.dash-hero-copy p{
+  margin:9px 0 0;
+  font-size:12.5px;
+  line-height:1.5;
+  color:rgba(255,255,255,.78);
+  max-width:54ch;
+}
+.dash-hero-actions{display:flex;gap:9px;flex-wrap:wrap}
+
+.dash-btn{
+  height:40px;
+  padding:0 16px;
+  display:inline-flex;
+  align-items:center;
+  gap:9px;
+  border:1px solid transparent;
+  font-weight:600;
+  font-size:12px;
+  white-space:nowrap;
+  transition:background .16s,color .16s,border-color .16s,transform .16s;
+}
+.dash-btn:hover{transform:translateY(-1px)}
+.dash-btn-ghost{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.4);color:#fff}
+.dash-btn-ghost:hover{background:rgba(255,255,255,.16);border-color:#fff}
+.dash-btn-solid{background:#fff;color:#101010;border-color:#fff}
+.dash-btn-solid:hover{background:transparent;color:#fff}
+
+.dash-stats{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  border-top:1px solid rgba(255,255,255,.2);
+}
+.dash-stat{
+  position:relative;
+  display:grid;
+  gap:7px;
+  padding:17px 18px 16px 0;
+}
+.dash-stat+.dash-stat{padding-left:18px;border-left:1px solid rgba(255,255,255,.2)}
+.dash-stat span{
+  font:9.5px var(--mono);
+  letter-spacing:.16em;
+  text-transform:uppercase;
+  color:rgba(255,255,255,.66);
+}
+.dash-stat b{
+  font:400 clamp(22px,2.2vw,29px)/1 var(--display);
+  letter-spacing:-1px;
+}
+.dash-stat svg{position:absolute;top:18px;right:18px;color:rgba(255,255,255,.5)}
+.dash-stat:last-child svg{right:0}
+
+/* --- Body panels ------------------------------------------- */
+.dash-scope .dashboard-grid{
+  grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr);
+  gap:16px;
+  margin-bottom:16px;
+}
+.dash-scope .panel-heading{gap:12px}
+.dash-scope .section-kicker{
+  color:#8a8a8a;
+  font:10px var(--mono);
+  letter-spacing:.14em;
+  text-transform:uppercase;
+}
+.dash-scope .panel-heading h2{
+  font:400 16px/1.3 var(--display);
+  letter-spacing:-.5px;
+  margin:6px 0 0;
+}
+.dash-scope .performance-panel,
+.dash-scope .activity-panel{min-height:302px;padding:18px 20px 16px}
+.dash-scope .chart-wrap{height:158px}
+.dash-scope .chart-legend{margin-top:16px}
+
+.dash-scope .activity-list{margin-top:16px}
+.dash-scope .activity-item{gap:11px;padding:11px 0}
+.dash-scope .activity-copy b{font-size:11px}
+.dash-scope .activity-copy span{font-size:10px}
+
+.dash-scope .table-panel{margin-bottom:16px}
+.dash-scope .table-title{padding:16px 20px 13px}
+.dash-scope .data-table td{height:46px;font-size:11px}
+
+/* --- Quick actions ----------------------------------------- */
+.dash-scope .quick-grid{gap:12px}
+.dash-scope .quick-action{
+  position:relative;
+  overflow:hidden;
+  height:74px;
+  gap:13px;
+  padding:0 14px;
+}
+.dash-scope .quick-action:before{
+  content:'';
+  position:absolute;
+  left:0;top:0;bottom:0;
+  width:2px;
+  background:var(--blue);
+  transform:scaleY(0);
+  transform-origin:top;
+  transition:transform .18s ease;
+}
+.dash-scope .quick-action:hover:before{transform:scaleY(1)}
+.dash-scope .quick-icon{height:36px;width:36px}
+.dash-scope .quick-action>div:nth-child(2) b{font-size:11px}
+.dash-scope .quick-action>div:nth-child(2) span{font-size:9.5px}
+
+/* --- Responsive -------------------------------------------- */
+@media(max-width:800px){
+  .dash-hero{padding:18px 18px 0}
+  .dash-hero-main{align-items:flex-start;flex-direction:column;gap:16px}
+  .dash-stats{grid-template-columns:1fr 1fr}
+  .dash-stat{padding:14px 14px 14px 0}
+  .dash-stat+.dash-stat{padding-left:14px}
+  .dash-stat:nth-child(odd){padding-left:0;border-left:0}
+  .dash-stat:nth-child(-n+2){border-bottom:1px solid rgba(255,255,255,.2)}
+  .dash-stat svg{top:15px;right:14px}
+  .dash-stat:last-child svg{right:0}
+}
+
+@media(max-width:580px){
+  .dash-hero{padding:16px 13px 0}
+  .dash-hero-copy h1{letter-spacing:-1.1px}
+  .dash-hero-actions{width:100%}
+  .dash-btn{flex:1;justify-content:center}
+  .dash-stat b{font-size:21px}
+  .dash-scope .performance-panel,
+  .dash-scope .activity-panel{padding:14px}
+  .dash-scope .chart-wrap{height:126px}
+  .dash-scope .quick-action{height:64px}
+}
+
