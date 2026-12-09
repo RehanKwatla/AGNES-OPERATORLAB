@@ -9,7 +9,7 @@ type PixelEdgeProps = {
 
 /* ~10px cells, matching the reference's dissolve grid. */
 const CELL = 10
-const MIN_COVERAGE = 0.06
+const MIN_COVERAGE = 0.1
 
 function hash2(x: number, y: number) {
   let h = x * 374761393 + y * 668265263
