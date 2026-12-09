@@ -1,0 +1,33 @@
+/* Exact typography matched to the reference site (mindcase.co):
+   - Manrope        -> body copy, navigation, buttons
+   - MC Display     -> headings + display labels (self-hosted Geist Pixel)
+   - Geist Mono     -> code and monospace meta
+   - Space Mono     -> inline text links */
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Space+Mono:wght@400;700&display=swap');
+
+@font-face {
+  font-family: 'MC Display';
+  src: url('/fonts/geist-pixel.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  font-family: 'Manrope', 'Geist Mono', system-ui, 'Segoe UI', Arial, sans-serif;
+  --mono: 'Geist Mono', 'Space Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
+  --display: 'MC Display', 'Geist Mono', ui-monospace, monospace;
+}
+
+.landing {
+  --lmono: 'Geist Mono', 'Space Mono', ui-monospace, monospace;
+  --lsans: 'Manrope', 'Geist Mono', system-ui, Arial, sans-serif;
+  --ldisplay: 'MC Display', 'Geist Mono', monospace;
+}
+
+/* small leftovers that hard-code the previous body font */
+.suggestion-metric small,
+.insight-stat small,
+.history-stats small {
+  font-family: 'Manrope', system-ui, sans-serif;
+}
