@@ -79,10 +79,12 @@
 @media(max-width:700px){.lp-pixel-edge{height:60px}}
 
 /* Smaller, quieter tiles for the workflow globe; let the sphere follow the pointer. */
-.lp-globe{grid-template-columns:repeat(25,1fr);grid-template-rows:repeat(25,1fr);translate:var(--orbit-x,0px) var(--orbit-y,0px);transition:translate .18s ease-out}
-.lp-globe i{opacity:.72}
-.lp-globe .shade-0{background:#2639e2}
-.lp-globe .shade-1{background:#3043e3}
-.lp-globe .shade-2{background:#3a4ce5}
-@keyframes globe-shimmer{0%,100%{opacity:.72}50%{opacity:.5}}
+.lp-globe{grid-template-columns:repeat(33,1fr);grid-template-rows:repeat(33,1fr);translate:var(--orbit-x,0px) var(--orbit-y,0px);transition:translate .18s ease-out}
+.lp-globe i{opacity:1}
+.lp-globe .shade-0{background:#0b21e2}
+.lp-globe .shade-1{background:#1429d4}
+.lp-globe .shade-2{background:#1b30de}
+.lp-globe .shade-3{background:#253be2;animation:globe-shimmer 3.4s steps(2,end) infinite reverse}
+@keyframes globe-shimmer{0%,100%{opacity:.96}50%{opacity:.88}}
 @media(prefers-reduced-motion:reduce){.lp-globe{transition:none}}
+@media(prefers-reduced-motion:reduce){.lp-globe .shade-3{animation:none}}

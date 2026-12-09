@@ -10,6 +10,16 @@ import { PixelField } from './PixelField'
 import { PixelEdge } from './PixelEdge'
 
 type Page = 'Landing'|'Dashboard'|'Projects'|'Operator Workspace'|'AI Analysis'|'Optimization Workspace'|'Execution Monitor'|'Verification Center'|'Benchmark Lab'|'Experiment History'|'Settings'
+const ORBIT_SIZE=33
+const ORBIT_CELLS=Array.from({length:ORBIT_SIZE*ORBIT_SIZE},(_,i)=>{
+  const x=i%ORBIT_SIZE,y=Math.floor(i/ORBIT_SIZE),dx=x-16,dy=y-16
+  const inside=dx*dx+dy*dy<252
+  const seed=Math.sin((x+1)*127.1+(y+1)*311.7)*43758.5453
+  const random=seed-Math.floor(seed)
+  const field=.5+.25*Math.sin(x*.38+y*.17)+.25*Math.cos(y*.29-x*.23)
+  const tone=Math.min(3,Math.floor((random*.62+field*.38)*4))
+  return {i,tone:inside&&random>.025?tone:-1}
+})
 const nav: {label: Page; icon: LucideIcon; group: string}[] = [
   {label:'Dashboard',icon:Grid2X2,group:'WORKSPACE'}, {label:'Projects',icon:Layers3,group:'WORKSPACE'},
   {label:'Operator Workspace',icon:Code2,group:'OPTIMIZE'}, {label:'AI Analysis',icon:Sparkles,group:'OPTIMIZE'},
@@ -138,7 +148,7 @@ function Landing({onLaunch,onWorkspace}:{onLaunch:()=>void,onWorkspace:()=>void}
     </section>
     <PixelEdge from="#0b21e2" to="#ffffff" />
     <section className="lp-section lp-directory" id="operators"><div className="lp-container"><div className="lp-directory-head"><div><div className="lp-kicker">OPERATOR CATALOG</div><h2>Operators<br/>for real workloads</h2><div className="lp-metrics"><div><b>15</b><span>Operator kernels</span></div><div><b>04</b><span>Analysis stages</span></div></div><button className="lp-dark-button" onClick={onWorkspace}>Explore operators <ArrowUpRight size={15}/></button></div><div className="lp-operators"><div className="lp-filters">{['All','Matrix','Neural','Signal','Vector','Stencil'].map(f=><button className={filter===f?'active':''} onClick={()=>setFilter(f)} key={f}>{f}</button>)}</div><span className="lp-grid-critter" aria-hidden="true"/><div className="lp-op-grid">{visible.map(o=><button className="lp-op-card" key={o.name} onClick={onWorkspace}><span className="lp-op-icon">{o.symbol}</span><span className="lp-op-copy"><b>{o.name}</b><small>{o.detail}</small><code>{o.tag}</code></span><ArrowUpRight size={15}/></button>)}</div><p className="lp-local-note">Catalog examples · analysis and performance values are simulated locally.</p></div></div></div></section>
-    <section className="lp-section lp-workflow" id="workflow"><div className="lp-container"><div className="lp-kicker">A REPEATABLE ENGINEERING LOOP</div><h2>From workload to verified candidate</h2><div className="lp-orbit" onPointerMove={moveOrbit} onPointerLeave={resetOrbit}><div className="lp-rings"/><div className="lp-globe" aria-hidden="true">{Array.from({length:625},(_,i)=>{const x=i%25,y=Math.floor(i/25),inside=(x-12)**2+(y-12)**2<132;return <i key={i} className={inside&&((i*17+x*y)%5!==0)?`shade-${(x+y+i)%4}`:''}/>})}</div><div className="lp-step s1"><b>01</b><span>Configure workload</span></div><div className="lp-step s2"><b>02</b><span>Analyze bottlenecks</span></div><div className="lp-step s3"><b>03</b><span>Optimize candidate</span></div><div className="lp-step s4"><b>04</b><span>Verify accuracy</span></div></div><p className="lp-workflow-copy">A clear path from baseline behavior to a measured, tolerance-checked candidate.<br/>All demo results stay in this browser session.</p></div></section>
+    <section className="lp-section lp-workflow" id="workflow"><div className="lp-container"><div className="lp-kicker">A REPEATABLE ENGINEERING LOOP</div><h2>From workload to verified candidate</h2><div className="lp-orbit" onPointerMove={moveOrbit} onPointerLeave={resetOrbit}><div className="lp-rings"/><div className="lp-globe" aria-hidden="true">{ORBIT_CELLS.map(cell=><i key={cell.i} className={cell.tone<0?'':`shade-${cell.tone}`}/>)}</div><div className="lp-step s1"><b>01</b><span>Configure workload</span></div><div className="lp-step s2"><b>02</b><span>Analyze bottlenecks</span></div><div className="lp-step s3"><b>03</b><span>Optimize candidate</span></div><div className="lp-step s4"><b>04</b><span>Verify accuracy</span></div></div><p className="lp-workflow-copy">A clear path from baseline behavior to a measured, tolerance-checked candidate.<br/>All demo results stay in this browser session.</p></div></section>
     <PixelEdge from="#ffffff" to="#0b21e2" />
     <section className="lp-section lp-three" id="benchmarks"><PixelField variant="band" /><div className="lp-container"><div className="lp-kicker">OPERATORLAB WORKFLOW</div><h2>Optimize in 3 steps</h2><div className="lp-three-grid">{[
       ['01 / DEFINE','Describe the workload','Set dimensions, data type, objective, and numerical tolerance.','INPUT · MATRIX 4096 × 4096'],['02 / ANALYZE','Inspect the bottleneck','Review memory behavior, candidate kernels, and simulated profiling signals.','LOCAL PROFILE · SIMULATED'],['03 / VERIFY','Compare and verify','Compare candidate runtime estimates and check output against tolerance.','ERROR · 2.1e−7 / LIMIT 1e−6']
