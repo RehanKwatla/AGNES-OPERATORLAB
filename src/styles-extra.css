@@ -27,3 +27,56 @@
   .analysis-banner .section-kicker,.analysis-score,.analysis-score b{font-size:9px}.analysis-banner p{font-size:9px}
   .editor-status,.editor-lang,.code-pane-foot,.diff-code,.log-console,.log-console small{font-size:9px}
 }
+
+/* Fidelity audit: use the reference's crisp square dither, not round halftone dots. */
+.analysis-banner:after{
+  background-image:repeating-conic-gradient(rgba(166,178,255,.72) 0 25%,transparent 0 50%);
+  background-size:10px 10px;
+  background-position:0 0;
+  mask-image:radial-gradient(ellipse 54% 150% at 78% 50%,#000 0 16%,transparent 82%);
+  opacity:.23;
+  animation:pixel-cloud-drift 28s linear infinite;
+}
+@keyframes pixel-cloud-drift{to{background-position:120px 60px}}
+
+/* Raise primary workspace text while keeping dense numeric metadata compact. */
+@media(min-width:581px){
+  .nav-item{font-size:13px}
+  .nav-label{font-size:10px}
+  .breadcrumbs{font-size:12px}
+  .system-status{font-size:11px}
+  .button{font-size:12px}
+  .page-heading p{font-size:13px}
+  .metric-top{font-size:11px}
+  .metric-foot{font-size:10px}
+  .chart-legend,.bench-legend{font-size:10px}
+  .activity-copy b,.experiment-name{font-size:11px}
+  .activity-copy span,.activity-item time{font-size:10px}
+  .data-table th{font-size:10px}
+  .data-table td{font-size:11px}
+  .status{font-size:10px}
+  .field-label{font-size:10px}
+  .form-select,.text-field{font-size:11px}
+}
+@media(max-width:580px){
+  .nav-item{font-size:12px}
+  .page-heading p{font-size:12px}
+  .activity-copy b,.data-table td,.experiment-name{font-size:10px}
+}
+
+/* Match the reference's outlined, diagonal hatch offset on card hover. */
+.project-card{position:relative;z-index:0}
+.project-card:hover{z-index:2;box-shadow:none}
+.project-card:before,.project-card:after{
+  content:"";
+  position:absolute;
+  z-index:-1;
+  opacity:0;
+  background:repeating-linear-gradient(135deg,#111 0 1px,transparent 1px 3px);
+  transition:opacity .18s ease;
+  pointer-events:none;
+}
+.project-card:before{top:4px;right:-8px;bottom:4px;width:7px}
+.project-card:after{left:4px;right:4px;bottom:-8px;height:7px}
+.project-card:hover:before,.project-card:hover:after{opacity:1}
+@media(prefers-reduced-motion:reduce){.analysis-banner:after{animation:none}}
