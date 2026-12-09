@@ -5,6 +5,7 @@ import './styles.css'
 import './styles-extra.css'
 import './landing.css'
 import './dashboard.css'
+import './chrome.css'
 import './fonts.css'
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>)

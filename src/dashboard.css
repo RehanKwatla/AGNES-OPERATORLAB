@@ -7,43 +7,23 @@
 .dash-scope{display:block}
 
 /* --- Hero -------------------------------------------------- */
+/* The Dashboard is the product's ONE cobalt anchor, but it is a compact
+   command band, not a hero slab. Decorative texture (animated pixel field,
+   conic dither) is a landing flourish and is removed from the tool surface;
+   only a soft gradient keeps the blue from going dead flat. */
 .dash-hero{
   position:relative;
   isolation:isolate;
   overflow:hidden;
   background:#0b21e2;
-  background-image:radial-gradient(ellipse 62% 130% at 94% 4%,rgba(104,125,255,.3),transparent 62%),radial-gradient(ellipse 70% 140% at -6% 112%,rgba(0,0,168,.34),transparent 64%);
+  background-image:radial-gradient(ellipse 60% 150% at 96% 0%,rgba(104,125,255,.3),transparent 60%),radial-gradient(ellipse 70% 150% at -6% 108%,rgba(0,0,168,.34),transparent 62%);
   color:#fff;
-  padding:22px 26px 0;
-  margin-bottom:18px;
+  padding:17px 22px 0;
+  margin-bottom:16px;
 }
-/* PixelField bleeds slightly past the card and stays behind the copy. */
-.dash-scope .dash-hero>.lp-pixel-field{
-  position:absolute;
-  inset:-22px;
-  width:calc(100% + 44px);
-  height:calc(100% + 44px);
-  z-index:-1;
-}
-.dash-hero-inner{position:relative;z-index:1;display:grid;gap:22px}
-
-/* Cobalt dither masses — same crisp square-dither technique as the
-   landing and analysis banners. Kept clear of the type area. */
-.dash-hero:after{
-  content:'';
-  position:absolute;
-  inset:0;
-  z-index:0;
-  pointer-events:none;
-  background-image:repeating-conic-gradient(rgba(255,255,255,.55) 0 25%,transparent 0 50%);
-  background-size:6px 6px;
-  opacity:.1;
-  mask-image:radial-gradient(ellipse 55% 120% at 97% 20%,#000 0%,transparent 72%),radial-gradient(ellipse 52% 120% at -2% 108%,#000 0%,transparent 70%);
-  mask-composite:add;
-  animation:dash-dither 44s linear infinite;
-}
-@keyframes dash-dither{to{background-position:144px 72px}}
-@media(prefers-reduced-motion:reduce){.dash-hero:after{animation:none}}
+.dash-scope .dash-hero>.lp-pixel-field{display:none}
+.dash-hero:after{display:none}
+.dash-hero-inner{position:relative;z-index:1;display:grid;gap:15px}
 
 .dash-hero-top{
   display:flex;
@@ -62,9 +42,8 @@
   color:rgba(255,255,255,.78);
 }
 .dash-eyebrow .live-dot{
-  width:6px;height:6px;border-radius:50%;
+  width:6px;height:6px;border-radius:0;
   background:#7ef2b6;
-  box-shadow:0 0 0 4px rgba(126,242,182,.16);
 }
 .dash-sep{opacity:.35;margin:0 2px}
 .dash-chip{
@@ -85,8 +64,8 @@
 }
 .dash-hero-copy h1{
   margin:0;
-  font:400 clamp(26px,3vw,38px)/1.1 var(--display);
-  letter-spacing:-1.6px;
+  font:400 clamp(23px,2.2vw,30px)/1.08 var(--display);
+  letter-spacing:-1.2px;
 }
 .dash-hero-copy p{
   margin:9px 0 0;
@@ -123,8 +102,8 @@
 .dash-stat{
   position:relative;
   display:grid;
-  gap:7px;
-  padding:17px 18px 16px 0;
+  gap:6px;
+  padding:13px 18px 12px 0;
 }
 .dash-stat+.dash-stat{padding-left:18px;border-left:1px solid rgba(255,255,255,.2)}
 .dash-stat span{
@@ -134,10 +113,10 @@
   color:rgba(255,255,255,.66);
 }
 .dash-stat b{
-  font:400 clamp(22px,2.2vw,29px)/1 var(--display);
+  font:400 clamp(20px,1.9vw,25px)/1 var(--display);
   letter-spacing:-1px;
 }
-.dash-stat svg{position:absolute;top:18px;right:18px;color:rgba(255,255,255,.5)}
+.dash-stat svg{position:absolute;top:14px;right:18px;color:rgba(255,255,255,.5);width:15px;height:15px}
 .dash-stat:last-child svg{right:0}
 
 /* --- Body panels ------------------------------------------- */
