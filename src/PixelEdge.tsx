@@ -11,11 +11,15 @@ type PixelEdgeProps = {
 const CELL = 10
 const MIN_COVERAGE = 0.1
 
+/* 32-bit integer hash. Math.imul keeps full precision so neighbouring cells
+   in the same row stay uncorrelated (no horizontal dash runs). */
 function hash2(x: number, y: number) {
-  let h = x * 374761393 + y * 668265263
-  h = (h ^ (h >>> 13)) * 1274126177
-  h ^= h >>> 16
-  return (h >>> 0) / 4294967295
+  let h = Math.imul(x + 1, 0x27d4eb2d) ^ Math.imul(y + 1, 0x165667b1)
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d)
+  h ^= h >>> 12
+  h = Math.imul(h ^ (h >>> 7), 0x297a2d39)
+  h ^= h >>> 15
+  return (h >>> 0) / 4294967296
 }
 
 export function PixelEdge({ from, to }: PixelEdgeProps) {
