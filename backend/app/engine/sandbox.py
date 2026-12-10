@@ -12,15 +12,55 @@ from pathlib import Path
 # so database URLs and Agnes keys loaded by the parent are not on its module path.
 HARNESS = textwrap.dedent(
     '''
+    import builtins
     import importlib.util
+    import io
     import json
+    import os
     import resource
+    import socket
+    import sys
     import time
     import tracemalloc
     from pathlib import Path
 
     import numpy as np
     from scipy import sparse
+
+    def lock_worker():
+        # Linux has no seatbelt profile here. Block secret files and new
+        # connections inside this interpreter before candidate code is loaded.
+        # macOS uses sandbox-exec around the process instead.
+        if sys.platform != "linux":
+            return
+        real_open = io.open
+        real_os_open = os.open
+
+        def secret_file(path):
+            try:
+                name = os.path.basename(os.fspath(path))
+            except TypeError:
+                return False
+            return name == ".env" or name.startswith(".env.")
+
+        def guarded_open(file, *args, **kwargs):
+            if secret_file(file):
+                raise PermissionError(13, "Permission denied", os.fspath(file))
+            return real_open(file, *args, **kwargs)
+
+        def guarded_os_open(path, flags, *args, **kwargs):
+            if secret_file(path):
+                raise PermissionError(13, "Permission denied", os.fspath(path))
+            return real_os_open(path, flags, *args, **kwargs)
+
+        def blocked_network(self, *args, **kwargs):
+            raise PermissionError(1, "Operation not permitted")
+
+        io.open = guarded_open
+        builtins.open = guarded_open
+        os.open = guarded_os_open
+        socket.socket.connect = blocked_network
+        socket.socket.connect_ex = blocked_network
 
     def to_dense(value):
         if hasattr(value, "toarray"):
@@ -53,6 +93,7 @@ HARNESS = textwrap.dedent(
         else:
             left = payload["a"]
             right = payload["b"]
+        lock_worker()
         clock = time.perf_counter
         if job["role"] == "reference":
             function = reference_csr if job["matrix_format"] == "csr" else reference_dense
@@ -176,11 +217,15 @@ def _read_capped(path: Path, limit: int = 16384) -> str:
 def sandbox_backend() -> str:
     if sys.platform == "darwin" and os.path.exists("/usr/bin/sandbox-exec"):
         return "sandbox-exec-deny-network+rlimit"
+    if sys.platform.startswith("linux"):
+        return "process-guard+rlimit"
     return "subprocess-rlimit"
 
 
 def _command(workdir: Path, harness_path: Path) -> tuple[list[str], str]:
     command = [sys.executable, "-I", str(harness_path)]
+    if sys.platform.startswith("linux"):
+        return command, "process-guard+rlimit"
     if sys.platform != "darwin" or not os.path.exists("/usr/bin/sandbox-exec"):
         return command, "subprocess-rlimit"
     repo = Path(__file__).resolve().parents[3]
