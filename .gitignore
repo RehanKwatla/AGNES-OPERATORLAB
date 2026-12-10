@@ -3,3 +3,9 @@ dist/
 *.tsbuildinfo
 .vite/
 .trae-html-share-packages/
+backend/.venv/
+backend/.env
+__pycache__/
+.pytest_cache/
+*.pyc
+.mypy_cache/
