@@ -1,0 +1,69 @@
+import os
+from uuid import UUID
+
+from app.database import SessionLocal
+from app.engine.runner import run_operator
+from app.models import Experiment, Run, SourceArtifact
+from app.models.base import utcnow
+from app.repositories.access import latest_source, operator_by_id
+from app.services.runs import fail_run, persist_report
+
+DEFAULT_CANDIDATE = "def sparse_gemm(A, B):\n    return A @ B\n"
+
+
+def execute_run(run_id: str) -> None:
+    db = SessionLocal()
+    try:
+        run = db.get(Run, UUID(run_id))
+        if run is None or run.status not in {"queued", "running"}:
+            return
+        experiment = db.get(Experiment, run.experiment_id)
+        if experiment is None:
+            return
+        run.status = "running"
+        run.started_at = utcnow()
+        run.updated_at = utcnow()
+        db.commit()
+        operator = operator_by_id(db, experiment.operator_id)
+        if operator.code != "sparse-gemm":
+            fail_run(db, run, experiment, "not_executable", "This operator cannot be executed.")
+            db.commit()
+            return
+        baseline = db.get(SourceArtifact, run.baseline_source_id) if run.baseline_source_id else None
+        if baseline is None or experiment.density is None:
+            fail_run(db, run, experiment, "invalid_experiment", "Sparse GEMM needs a baseline and a density.")
+            db.commit()
+            return
+        suggestion = latest_source(db, experiment.id, "suggestion")
+        candidate_source = DEFAULT_CANDIDATE if suggestion is None else suggestion.content
+        origin = "builtin" if suggestion is None else suggestion.origin
+        metadata = None if suggestion is None else suggestion.model_metadata
+        report = run_operator(
+            "sparse-gemm",
+            rows=experiment.rows,
+            cols=experiment.cols,
+            inner=experiment.inner_dim,
+            density=experiment.density,
+            seed=experiment.seed,
+            dtype=experiment.dtype,
+            atol=experiment.atol,
+            rtol=0.0,
+            baseline_source=baseline.content,
+            candidate_source=candidate_source,
+            warmup=int(os.environ.get("OPERATORLAB_WARMUP", "1")),
+            samples=int(os.environ.get("OPERATORLAB_SAMPLES", "3")),
+            timeout_seconds=60.0,
+            include_suite=os.environ.get("OPERATORLAB_SUITE", "false").lower() == "true",
+        )
+        persist_report(db, run, experiment, report, candidate_source, origin, metadata)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        run = db.get(Run, UUID(run_id))
+        if run is not None:
+            experiment = db.get(Experiment, run.experiment_id)
+            if experiment is not None and run.status in {"queued", "running"}:
+                fail_run(db, run, experiment, "worker_error", str(exc)[:500])
+                db.commit()
+    finally:
+        db.close()
