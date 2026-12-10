@@ -2,3 +2,9 @@ node_modules/
 dist/
 *.tsbuildinfo
 .vite/
+backend/.venv/
+backend/.env
+__pycache__/
+.pytest_cache/
+*.pyc
+.mypy_cache/
