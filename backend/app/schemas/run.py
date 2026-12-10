@@ -1,0 +1,79 @@
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+
+class RunCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    experiment_id: UUID
+
+
+class RunResponse(BaseModel):
+    id: UUID
+    experiment_id: UUID
+    status: str
+    error_code: str | None
+    error_message: str | None
+    config_snapshot: dict
+    execution_environment: dict | None
+    baseline_source_id: UUID | None
+    candidate_source_id: UUID | None
+    rq_job_id: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class RunStatusResponse(BaseModel):
+    id: UUID
+    status: str
+    error_code: str | None
+    error_message: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class VerificationResponse(BaseModel):
+    id: UUID
+    run_id: UUID
+    oracle: str
+    atol: float
+    status: str
+    max_abs_error: float | None
+    max_rel_error: float | None
+    mean_abs_error: float | None = None
+    execution_status: str | None = None
+    cases: list[dict]
+    created_at: datetime
+
+
+class BenchmarkResponse(BaseModel):
+    id: UUID
+    run_id: UUID
+    baseline_kernel_id: str
+    candidate_kernel_id: str
+    timing_method: str
+    memory_method: str
+    baseline_sample_seconds: list[float]
+    candidate_sample_seconds: list[float]
+    baseline_median_seconds: float
+    candidate_median_seconds: float
+    baseline_min_seconds: float
+    candidate_min_seconds: float
+    baseline_peak_tracemalloc_bytes: int
+    candidate_peak_tracemalloc_bytes: int
+    baseline_peak_rss_bytes: int | None = None
+    candidate_peak_rss_bytes: int | None = None
+    speedup: float | None
+    runtime_improvement_percent: float | None = None
+    memory_reduction_percent: float | None = None
+    created_at: datetime
+
+
+class RunResultsResponse(BaseModel):
+    run: RunResponse
+    verification: VerificationResponse | None
+    benchmark: BenchmarkResponse | None
