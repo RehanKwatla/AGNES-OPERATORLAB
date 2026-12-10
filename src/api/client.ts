@@ -1,0 +1,78 @@
+const base = import.meta.env.VITE_API_URL ?? ''
+
+export class ApiError extends Error {
+  status: number
+  code: string
+
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
+export async function request<T>(path: string, options: { method?: string; token?: string | null; body?: unknown } = {}): Promise<T> {
+  const headers: Record<string, string> = {}
+  if (options.token) headers.Authorization = `Bearer ${options.token}`
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+  const response = await fetch(`${base}${path}`, {
+    method: options.method ?? 'GET',
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  })
+  if (response.status === 204) return undefined as T
+  const text = await response.text()
+  let payload: { error?: { code?: string; message?: string } } = {}
+  if (text) {
+    try {
+      payload = JSON.parse(text) as { error?: { code?: string; message?: string } }
+    } catch {
+      throw new ApiError(response.status, 'malformed_response', text.slice(0, 200))
+    }
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, payload.error?.code ?? 'request_failed', payload.error?.message ?? response.statusText)
+  }
+  return payload as T
+}
+
+export type Project = { id: string; name: string; description: string; status: string; experiment_count: number; last_run_at: string | null }
+export type Operator = { id: string; code: string; name: string; category: string; summary: string; tag: string; symbol: string; executable: boolean }
+export type Source = { id: string; role: string; filename: string; content: string; origin: string; model_name: string | null; model_metadata: Record<string, unknown> | null }
+export type Experiment = { id: string; project_id: string; operator_id: string; operator_name: string; name: string; status: string; rows: number; cols: number; inner_dim: number; density: number | null; seed: number; atol: number; sources: Source[] }
+export type HistoryItem = { experiment_id: string; name: string; project_name: string; operator_name: string; status: string; run_id: string | null; run_status: string | null; verification_status: string | null; speedup: number | null; updated_at: string }
+export type ActivityItem = { id: string; title: string; detail: string; created_at: string }
+export type Settings = { email: string; display_name: string; role: string; timezone: 'Asia/Kolkata' | 'UTC' | 'America/Los_Angeles'; default_language: string; default_objective: string; default_atol: number; require_verification: boolean; reduced_motion: boolean }
+export type Finding = { severity: string; title: string; evidence: string; action: string; measured: boolean }
+export type Analysis = { summary: string; findings: Finding[]; model: string; prompt_version: string; prompt_tokens: number | null; completion_tokens: number | null; duration_ms: number; retry_count: number }
+export type RunResults = {
+  run: { id: string; status: string; error_message: string | null; execution_environment: Record<string, unknown> | null }
+  verification: { status: string; max_abs_error: number | null; max_rel_error: number | null; mean_abs_error: number | null; execution_status: string | null; atol: number; cases: Array<Record<string, unknown>> } | null
+  benchmark: { baseline_median_seconds: number; candidate_median_seconds: number; baseline_sample_seconds: number[]; candidate_sample_seconds: number[]; speedup: number | null; runtime_improvement_percent: number | null; memory_reduction_percent: number | null; baseline_peak_rss_bytes: number | null; candidate_peak_rss_bytes: number | null; baseline_peak_tracemalloc_bytes: number; candidate_peak_tracemalloc_bytes: number } | null
+}
+
+export const api = {
+  register: (body: { email: string; password: string; display_name: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/register', { method: 'POST', body }),
+  login: (body: { email: string; password: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/login', { method: 'POST', body }),
+  me: (token: string) => request<{ display_name: string; email: string; workspace_id: string }>('/api/v1/auth/me', { token }),
+  operators: () => request<{ items: Operator[] }>('/api/v1/operators?limit=100'),
+  projects: (token: string) => request<{ items: Project[] }>('/api/v1/projects?limit=100', { token }),
+  createProject: (token: string, name: string, description: string) => request<Project>('/api/v1/projects', { method: 'POST', token, body: { name, description } }),
+  createExperiment: (token: string, body: Record<string, unknown>) => request<Experiment>('/api/v1/experiments', { method: 'POST', token, body }),
+  saveCandidate: (token: string, experimentId: string, content: string) => request<Experiment>(`/api/v1/experiments/${experimentId}/candidate`, { method: 'POST', token, body: { filename: 'candidate.py', content, origin: 'editor' } }),
+  analyze: (token: string, experimentId: string) => request<Analysis>(`/api/v1/experiments/${experimentId}/analysis`, { method: 'POST', token }),
+  suggest: (token: string, experimentId: string) => request<{ source_id: string; content: string }>(`/api/v1/experiments/${experimentId}/suggestions`, { method: 'POST', token }),
+  review: (token: string, sourceId: string, decision: 'approved' | 'rejected') => request<{ decision: string }>(`/api/v1/sources/${sourceId}/review`, { method: 'POST', token, body: { decision, note: '' } }),
+  createRun: (token: string, experimentId: string) => request<{ id: string; status: string }>('/api/v1/runs', { method: 'POST', token, body: { experiment_id: experimentId } }),
+  runStatus: (token: string, runId: string) => request<{ status: string }>(`/api/v1/runs/${runId}/status`, { token }),
+  runResults: (token: string, runId: string) => request<RunResults>(`/api/v1/runs/${runId}/results`, { token }),
+  history: (token: string) => request<{ items: HistoryItem[] }>('/api/v1/history?limit=100', { token }),
+  activity: (token: string) => request<{ items: ActivityItem[] }>('/api/v1/activity?limit=20', { token }),
+  settings: (token: string) => request<Settings>('/api/v1/settings', { token }),
+  saveSettings: (token: string, body: Partial<Settings>) => request<Settings>('/api/v1/settings', { method: 'PATCH', token, body }),
+  historyCsv: async (token: string) => {
+    const response = await fetch(`${base}/api/v1/history.csv`, { headers: { Authorization: `Bearer ${token}` } })
+    if (!response.ok) throw new ApiError(response.status, 'export_failed', 'History export failed.')
+    return response.text()
+  },
+}
