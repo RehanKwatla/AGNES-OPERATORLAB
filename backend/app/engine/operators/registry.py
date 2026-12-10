@@ -1,0 +1,29 @@
+from app.engine.operators.dense_matmul import BASELINE_SOURCE as DENSE_BASELINE
+from app.engine.operators.dense_matmul import ENTRY_POINT as DENSE_ENTRY
+from app.engine.operators.dense_matmul import OPERATOR_NAME as DENSE_NAME
+from app.engine.operators.sparse_matmul import BASELINE_SOURCE as SPARSE_BASELINE
+from app.engine.operators.sparse_matmul import ENTRY_POINT as SPARSE_ENTRY
+from app.engine.operators.sparse_matmul import OPERATOR_NAME as SPARSE_NAME
+
+
+class OperatorBinding:
+    def __init__(self, name: str, entry_point: str, baseline_source: str, matrix_format: str) -> None:
+        self.name = name
+        self.entry_point = entry_point
+        self.baseline_source = baseline_source
+        self.matrix_format = matrix_format
+
+
+REGISTRY: dict[str, OperatorBinding] = {
+    SPARSE_NAME: OperatorBinding(SPARSE_NAME, SPARSE_ENTRY, SPARSE_BASELINE, "csr"),
+    "sparse-gemm": OperatorBinding(SPARSE_NAME, SPARSE_ENTRY, SPARSE_BASELINE, "csr"),
+    DENSE_NAME: OperatorBinding(DENSE_NAME, DENSE_ENTRY, DENSE_BASELINE, "dense"),
+}
+
+
+def get_operator(name: str) -> OperatorBinding:
+    try:
+        return REGISTRY[name]
+    except KeyError as exc:
+        known = ", ".join(sorted(set(REGISTRY)))
+        raise KeyError(f"Unknown operator {name!r}. Known operators: {known}.") from exc
