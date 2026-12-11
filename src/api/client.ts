@@ -52,6 +52,7 @@ export type RunResults = {
 }
 
 export const api = {
+  health: () => request<{ status: string }>('/api/v1/health'),
   register: (body: { email: string; password: string; display_name: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/register', { method: 'POST', body }),
   login: (body: { email: string; password: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/login', { method: 'POST', body }),
   me: (token: string) => request<{ display_name: string; email: string; workspace_id: string }>('/api/v1/auth/me', { token }),
@@ -60,7 +61,9 @@ export const api = {
   createProject: (token: string, name: string, description: string) => request<Project>('/api/v1/projects', { method: 'POST', token, body: { name, description } }),
   createExperiment: (token: string, body: Record<string, unknown>) => request<Experiment>('/api/v1/experiments', { method: 'POST', token, body }),
   saveCandidate: (token: string, experimentId: string, content: string) => request<Experiment>(`/api/v1/experiments/${experimentId}/candidate`, { method: 'POST', token, body: { filename: 'candidate.py', content, origin: 'editor' } }),
+  experiment: (token: string, experimentId: string) => request<Experiment>(`/api/v1/experiments/${experimentId}`, { token }),
   analyze: (token: string, experimentId: string) => request<Analysis>(`/api/v1/experiments/${experimentId}/analysis`, { method: 'POST', token }),
+  storedAnalysis: (token: string, experimentId: string) => request<Analysis>(`/api/v1/experiments/${experimentId}/analysis`, { token }),
   suggest: (token: string, experimentId: string) => request<{ source_id: string; content: string }>(`/api/v1/experiments/${experimentId}/suggestions`, { method: 'POST', token }),
   review: (token: string, sourceId: string, decision: 'approved' | 'rejected') => request<{ decision: string }>(`/api/v1/sources/${sourceId}/review`, { method: 'POST', token, body: { decision, note: '' } }),
   createRun: (token: string, experimentId: string) => request<{ id: string; status: string }>('/api/v1/runs', { method: 'POST', token, body: { experiment_id: experimentId } }),

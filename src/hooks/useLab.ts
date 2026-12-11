@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type ActivityItem, type Analysis, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type Settings } from '../api/client'
+import { ApiError, api, type ActivityItem, type Analysis, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type Settings } from '../api/client'
 
 const TOKEN_KEY = 'operatorlab-token'
+const EXPERIMENT_KEY = 'operatorlab-experiment'
 
 export function useLab(notify: (message: string) => void) {
   const [token, setToken] = useState<string | null>(() => sessionStorage.getItem(TOKEN_KEY))
@@ -17,6 +18,7 @@ export function useLab(notify: (message: string) => void) {
   const [run, setRun] = useState<RunResults | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [health, setHealth] = useState<'checking' | 'ok' | 'offline'>('checking')
 
   const refresh = useCallback(async () => {
     if (!token) return
@@ -28,10 +30,29 @@ export function useLab(notify: (message: string) => void) {
     setActivity(activityPage.items)
     setSettings(settingsRow)
     setDisplayName(me.display_name)
+    const experimentId = sessionStorage.getItem(EXPERIMENT_KEY)
+    if (!experimentId) return
+    try {
+      const restored = await api.experiment(token, experimentId)
+      setExperiment(restored)
+      const suggestionSource = [...restored.sources].reverse().find(source => source.role === 'suggestion')
+      setSuggestion(suggestionSource ? { source_id: suggestionSource.id, content: suggestionSource.content } : null)
+      try {
+        setAnalysis(await api.storedAnalysis(token, experimentId))
+      } catch (cause) {
+        if (!(cause instanceof ApiError) || cause.status !== 404) throw cause
+        setAnalysis(null)
+      }
+      const previous = historyPage.items.find(item => item.experiment_id === experimentId && item.run_id)
+      if (previous?.run_id) setRun(await api.runResults(token, previous.run_id))
+    } catch {
+      sessionStorage.removeItem(EXPERIMENT_KEY)
+    }
   }, [token])
 
   useEffect(() => {
     api.operators().then(page => setOperators(page.items)).catch(() => setOperators([]))
+    api.health().then(() => setHealth('ok')).catch(() => setHealth('offline'))
   }, [])
 
   useEffect(() => {
@@ -60,7 +81,24 @@ export function useLab(notify: (message: string) => void) {
   }
 
   return {
-    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, run, busy, error,
+    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, run, busy, error, health,
+    selectExperiment: (experimentId: string) => guard(async () => {
+      if (!token) return
+      sessionStorage.setItem(EXPERIMENT_KEY, experimentId)
+      const restored = await api.experiment(token, experimentId)
+      setExperiment(restored)
+      const suggestionSource = [...restored.sources].reverse().find(source => source.role === 'suggestion')
+      setSuggestion(suggestionSource ? { source_id: suggestionSource.id, content: suggestionSource.content } : null)
+      try {
+        setAnalysis(await api.storedAnalysis(token, experimentId))
+      } catch (cause) {
+        if (!(cause instanceof ApiError) || cause.status !== 404) throw cause
+        setAnalysis(null)
+      }
+      const previous = history.find(item => item.experiment_id === experimentId && item.run_id)
+      if (previous?.run_id) setRun(await api.runResults(token, previous.run_id))
+      else setRun(null)
+    }),
     login: (email: string, password: string) => guard(async () => {
       const result = await api.login({ email, password })
       remember(result.access_token, result.user.display_name)
@@ -71,7 +109,7 @@ export function useLab(notify: (message: string) => void) {
       remember(result.access_token, result.user.display_name)
       notify('Account created')
     }),
-    logout: () => { sessionStorage.removeItem(TOKEN_KEY); setToken(null); setProjects([]); setHistory([]); setRun(null) },
+    logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); setToken(null); setProjects([]); setHistory([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setRun(null) },
     createProject: (name: string, description: string) => guard(async () => {
       if (!token) return
       await api.createProject(token, name, description)
@@ -81,6 +119,7 @@ export function useLab(notify: (message: string) => void) {
     createExperiment: (body: Record<string, unknown>) => guard(async () => {
       if (!token) return
       const created = await api.createExperiment(token, body)
+      sessionStorage.setItem(EXPERIMENT_KEY, created.id)
       setExperiment(created)
       setAnalysis(null)
       setSuggestion(null)
