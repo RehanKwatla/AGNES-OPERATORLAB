@@ -277,6 +277,7 @@ export function LiveWorkspace({
   const storedBaseline = lab.experiment?.sources.find(source => source.role === 'baseline')?.content
   const [candidate, setCandidate] = useState(storedCandidate ?? 'def sparse_gemm(A, B):\n    return A @ B\n')
   const fileRef = useRef<HTMLInputElement>(null)
+  const appliedInitialRef = useRef(false)
 
   useEffect(() => {
     if (!projectId && lab.projects.length > 0) setProjectId(lab.projects[0].id)
@@ -295,13 +296,14 @@ export function LiveWorkspace({
 
   useEffect(() => {
     if (initialPrompt) {
+      appliedInitialRef.current = true
       setName(initialPrompt.slice(0, 80))
       onClearInitial?.()
     }
   }, [initialPrompt, onClearInitial])
 
   useEffect(() => {
-    if (!lab.experiment) return
+    if (!lab.experiment || appliedInitialRef.current) return
     setProjectId(lab.experiment.project_id)
     setOperatorId(lab.experiment.operator_id)
     setName(lab.experiment.name)
