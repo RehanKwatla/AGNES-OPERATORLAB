@@ -300,6 +300,26 @@ export function LiveWorkspace({
     }
   }, [initialPrompt, onClearInitial])
 
+  useEffect(() => {
+    if (!lab.experiment) return
+    setProjectId(lab.experiment.project_id)
+    setOperatorId(lab.experiment.operator_id)
+    setName(lab.experiment.name)
+    setRows(lab.experiment.rows)
+    setCols(lab.experiment.cols)
+    setInner(lab.experiment.inner_dim)
+    setDensity(lab.experiment.density ?? 0.25)
+    setSeed(lab.experiment.seed)
+    setAtol(lab.experiment.atol)
+    const latest = [...lab.experiment.sources].reverse().find(source => source.role === 'suggestion' || source.role === 'baseline')
+    if (latest) setCandidate(latest.content)
+  }, [lab.experiment])
+
+  const executableOperators = useMemo(() => {
+    const execOnly = lab.operators.filter(item => item.executable)
+    return execOnly.length > 0 ? execOnly : lab.operators
+  }, [lab.operators])
+
   const selected = lab.operators.find(item => item.id === operatorId)
 
   const handleUpload = async (file: File) => {
@@ -387,7 +407,7 @@ export function LiveWorkspace({
 
           <label className="field-label" htmlFor="ws-operator">Operator</label>
           <select id="ws-operator" className="form-select" value={operatorId} onChange={event => setOperatorId(event.target.value)}>
-            {lab.operators.map(item => <option key={item.id} value={item.id}>{item.symbol} {item.name}{item.executable ? '' : ' · catalog only'}</option>)}
+            {executableOperators.map(item => <option key={item.id} value={item.id}>{item.symbol} {item.name}</option>)}
           </select>
           {selected && <p className="field-hint">{selected.summary}</p>}
 
@@ -741,7 +761,10 @@ export function LiveSettings({ lab }: { lab: Lab }) {
   return <>
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>SYSTEM / PREFERENCES</div><h1>Settings</h1><p>Signed in as {settings?.email ?? '…'}</p></div>
-      <div className="heading-actions"><button className="button button-primary" disabled={lab.busy} onClick={() => lab.saveSettings({ display_name: name, timezone, default_atol: atol })}><CheckCircle2 size={15}/> Save changes</button></div>
+      <div className="heading-actions">
+        <button className="button button-secondary" type="button" onClick={() => lab.logout()}>Sign out</button>
+        <button className="button button-primary" disabled={lab.busy} onClick={() => lab.saveSettings({ display_name: name, timezone, default_atol: atol })}><CheckCircle2 size={15}/> Save changes</button>
+      </div>
     </div>
     <section className="panel settings-panel">
       <div className="settings-form-grid">
