@@ -206,6 +206,7 @@ def analysis(experiment_id: UUID, user: User = Depends(current_user), db: Sessio
         cols=experiment_row.cols,
         density=experiment_row.density,
     )
+    source.model_metadata = {**(source.model_metadata or {}), "analysis": result.model_dump()}
     project = owned_project(db, user.id, experiment_row.project_id)
     log_activity(
         db,
@@ -219,6 +220,16 @@ def analysis(experiment_id: UUID, user: User = Depends(current_user), db: Sessio
     )
     db.commit()
     return result.model_dump()
+
+
+@router.get("/experiments/{experiment_id}/analysis")
+def stored_analysis(experiment_id: UUID, user: User = Depends(current_user), db: Session = Depends(db_session)) -> dict:
+    experiment_row = owned_experiment(db, user.id, experiment_id)
+    source = latest_source(db, experiment_row.id, "baseline")
+    stored = None if source is None or not source.model_metadata else source.model_metadata.get("analysis")
+    if not isinstance(stored, dict):
+        raise AppError(404, "analysis_not_found", "No analysis is stored for this experiment.")
+    return stored
 
 
 @router.post("/experiments/{experiment_id}/suggestions")

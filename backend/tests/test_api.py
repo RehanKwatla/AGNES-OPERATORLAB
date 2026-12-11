@@ -116,3 +116,39 @@ def test_invalid_dimension_is_rejected(database):
         json={"project_id": project_id, "operator_id": operator_id, "name": "Empty", "rows": 0, "cols": 4, "inner_dim": 4, "density": 0.5},
     )
     assert response.status_code == 422
+
+
+def test_analysis_is_stored_for_a_later_read(database, monkeypatch):
+    from app.ai.schemas import AnalysisResult, Finding
+
+    api = client()
+    token = register(api, "grace@example.com")["access_token"]
+    headers = auth_headers(token)
+    project_id = api.post("/api/v1/projects", headers=headers, json={"name": "Core"}).json()["id"]
+    operator_id = sparse_operator_id(api)
+    experiment_id = api.post(
+        "/api/v1/experiments",
+        headers=headers,
+        json={"project_id": project_id, "operator_id": operator_id, "name": "CSR multiply", "rows": 4, "cols": 4, "inner_dim": 4, "density": 0.5, "seed": 3, "atol": 1e-6},
+    ).json()["id"]
+    missing = api.get(f"/api/v1/experiments/{experiment_id}/analysis", headers=headers)
+    assert missing.status_code == 404
+    monkeypatch.setattr(
+        "app.api.router.analyze_source",
+        lambda **_kwargs: AnalysisResult(
+            summary="Stored finding",
+            findings=[Finding(severity="info", title="Python loops", evidence="The baseline walks rows in Python.", action="Compare a candidate with a measured run.", measured=False)],
+            prompt_version="agnes-operatorlab-v1",
+            model="agnes-2.5-flash",
+            input_hash="abc",
+            duration_ms=4,
+            retry_count=0,
+            created_at="2026-12-10T00:00:00+00:00",
+        ),
+    )
+    saved = api.post(f"/api/v1/experiments/{experiment_id}/analysis", headers=headers)
+    assert saved.status_code == 200, saved.text
+    loaded = api.get(f"/api/v1/experiments/{experiment_id}/analysis", headers=headers)
+    assert loaded.status_code == 200
+    assert loaded.json()["summary"] == "Stored finding"
+    assert loaded.json()["findings"][0]["measured"] is False
