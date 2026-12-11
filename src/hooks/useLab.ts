@@ -3,6 +3,113 @@ import { ApiError, api, type ActivityItem, type Analysis, type Experiment, type 
 
 const TOKEN_KEY = 'operatorlab-token'
 const EXPERIMENT_KEY = 'operatorlab-experiment'
+const DEMO_TOKEN = 'demo-session'
+
+const DEMO_OPERATORS: Operator[] = [
+  { id: 'op-sparse-gemm', code: 'sparse_gemm', name: 'Sparse GEMM', category: 'Matrix', summary: 'Sparse matrix multiplication · CSR', tag: 'SPARSE · CSR', symbol: '▤', executable: true },
+]
+
+const DEMO_BASELINE = `def sparse_gemm(A, B):\n    return A @ B\n`
+const DEMO_SUGGESTION = `def sparse_gemm(A, B):\n    # Ensure CSR format before SpGEMM\n    return A.tocsr() @ B.tocsr()\n`
+
+function createDemoState() {
+  const project: Project = {
+    id: 'demo-proj-1',
+    name: 'Linear Algebra Core',
+    description: 'Demo project for Sparse GEMM verification and benchmarking.',
+    status: 'active',
+    experiment_count: 1,
+    last_run_at: new Date().toISOString(),
+  }
+  const experiment: Experiment = {
+    id: 'demo-exp-1',
+    project_id: project.id,
+    operator_id: 'op-sparse-gemm',
+    operator_name: 'Sparse GEMM',
+    name: 'Sparse CSR multiply (8×8)',
+    status: 'completed',
+    rows: 8,
+    cols: 8,
+    inner_dim: 8,
+    density: 0.25,
+    seed: 11,
+    atol: 1e-6,
+    sources: [
+      { id: 'src-base-1', role: 'baseline', filename: 'baseline.py', content: DEMO_BASELINE, origin: 'builtin', model_name: null, model_metadata: null },
+      { id: 'src-sug-1', role: 'suggestion', filename: 'suggestion.py', content: DEMO_SUGGESTION, origin: 'agnes', model_name: 'agnes-2.5-flash', model_metadata: null },
+    ],
+  }
+  const analysis: Analysis = {
+    summary: 'Demo preview: baseline delegates directly to SciPy CSR @ operator.',
+    findings: [
+      { severity: 'info', title: 'Format guard', evidence: 'Inputs are assumed to be CSR matrices.', action: 'Ensure .tocsr() conversion before multiply.', measured: false },
+      { severity: 'low', title: 'Small matrix overhead', evidence: '8×8 sparse multiply is dominated by Python dispatch.', action: 'Benchmark larger shapes (e.g. 256×256) to observe cache effects.', measured: false },
+    ],
+    model: 'demo-preview',
+    prompt_version: 'agnes-operatorlab-v1',
+    prompt_tokens: 184,
+    completion_tokens: 96,
+    duration_ms: 420,
+    retry_count: 0,
+  }
+  const run: RunResults = {
+    run: { id: 'demo-run-1', status: 'succeeded', error_message: null, execution_environment: { mode: 'demo-preview' } },
+    verification: {
+      status: 'pass',
+      max_abs_error: 0,
+      max_rel_error: 0,
+      mean_abs_error: 0,
+      execution_status: 'succeeded',
+      atol: 1e-6,
+      cases: [
+        { name: 'Seed 11 CSR 8×8', verification_status: 'pass', max_absolute_error: 0, max_relative_error: 0 },
+        { name: 'Identity CSR 8×8', verification_status: 'pass', max_absolute_error: 0, max_relative_error: 0 },
+      ],
+    },
+    benchmark: {
+      baseline_median_seconds: 0.00042,
+      candidate_median_seconds: 0.00038,
+      baseline_sample_seconds: [0.00044, 0.00042, 0.00041],
+      candidate_sample_seconds: [0.00039, 0.00038, 0.00037],
+      speedup: 1.105,
+      runtime_improvement_percent: 9.52,
+      memory_reduction_percent: 0,
+      baseline_peak_rss_bytes: 48 * 1024 * 1024,
+      candidate_peak_rss_bytes: 48 * 1024 * 1024,
+      baseline_peak_tracemalloc_bytes: 16384,
+      candidate_peak_tracemalloc_bytes: 16384,
+    },
+  }
+  const history: HistoryItem[] = [
+    {
+      experiment_id: experiment.id,
+      name: experiment.name,
+      project_name: project.name,
+      operator_name: 'Sparse GEMM',
+      status: 'completed',
+      run_id: 'demo-run-1',
+      run_status: 'succeeded',
+      verification_status: 'pass',
+      speedup: 1.105,
+      updated_at: new Date().toISOString(),
+    },
+  ]
+  const activity: ActivityItem[] = [
+    { id: 'act-1', title: 'Demo verification passed', detail: 'Sparse CSR multiply (8×8) · max abs error 0', created_at: new Date().toISOString() },
+  ]
+  const settings: Settings = {
+    email: 'rehan.khan@atlas-research.dev',
+    display_name: 'Rehan Khan (Demo)',
+    role: 'Research engineer',
+    timezone: 'Asia/Kolkata',
+    default_language: 'Python',
+    default_objective: 'Minimize execution time',
+    default_atol: 1e-6,
+    require_verification: true,
+    reduced_motion: false,
+  }
+  return { project, experiment, analysis, run, history, activity, settings }
+}
 
 export function useLab(notify: (message: string) => void) {
   const [token, setToken] = useState<string | null>(() => sessionStorage.getItem(TOKEN_KEY))
@@ -22,6 +129,20 @@ export function useLab(notify: (message: string) => void) {
 
   const refresh = useCallback(async () => {
     if (!token) return
+    if (token === DEMO_TOKEN) {
+      const demo = createDemoState()
+      setProjects([demo.project])
+      setOperators(prev => (prev.length > 0 ? prev : DEMO_OPERATORS))
+      setHistory(demo.history)
+      setActivity(demo.activity)
+      setSettings(demo.settings)
+      setDisplayName(demo.settings.display_name)
+      setExperiment(prev => prev ?? demo.experiment)
+      setAnalysis(prev => prev ?? demo.analysis)
+      setSuggestion(prev => prev ?? { source_id: 'src-sug-1', content: DEMO_SUGGESTION })
+      setRun(prev => prev ?? demo.run)
+      return
+    }
     const [projectPage, historyPage, activityPage, settingsRow, me] = await Promise.all([
       api.projects(token), api.history(token), api.activity(token), api.settings(token), api.me(token),
     ])
@@ -82,8 +203,26 @@ export function useLab(notify: (message: string) => void) {
 
   return {
     token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, run, busy, error, health,
+    demoLogin: () => guard(async () => {
+      if (health === 'ok') {
+        try {
+          const result = await api.login({ email: 'rehan.khan@atlas-research.dev', password: 'operatorlab-local-demo' })
+          remember(result.access_token, result.user.display_name)
+          notify('Signed in with demo account')
+          return
+        } catch {
+          // Fall back to local demo session if seeded account is unavailable
+        }
+      }
+      remember(DEMO_TOKEN, 'Rehan Khan (Demo)')
+      notify('Signed in with local demo session')
+    }),
     selectExperiment: (experimentId: string) => guard(async () => {
       if (!token) return
+      if (token === DEMO_TOKEN) {
+        notify('Loaded demo experiment')
+        return
+      }
       sessionStorage.setItem(EXPERIMENT_KEY, experimentId)
       const restored = await api.experiment(token, experimentId)
       setExperiment(restored)
@@ -112,12 +251,42 @@ export function useLab(notify: (message: string) => void) {
     logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); setToken(null); setProjects([]); setHistory([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setRun(null) },
     createProject: (name: string, description: string) => guard(async () => {
       if (!token) return
+      if (token === DEMO_TOKEN) {
+        const created: Project = { id: `demo-proj-${Date.now()}`, name, description, status: 'active', experiment_count: 0, last_run_at: null }
+        setProjects(prev => [created, ...prev])
+        notify('Project created (demo)')
+        return
+      }
       await api.createProject(token, name, description)
       await refresh()
       notify('Project created')
     }),
     createExperiment: (body: Record<string, unknown>) => guard(async () => {
       if (!token) return
+      if (token === DEMO_TOKEN) {
+        const op = operators.find(item => item.id === body.operator_id)
+        const created: Experiment = {
+          id: `demo-exp-${Date.now()}`,
+          project_id: String(body.project_id ?? 'demo-proj-1'),
+          operator_id: String(body.operator_id ?? 'op-sparse-gemm'),
+          operator_name: op?.name ?? 'Sparse GEMM',
+          name: String(body.name ?? 'Sparse multiply'),
+          status: 'draft',
+          rows: Number(body.rows ?? 8),
+          cols: Number(body.cols ?? 8),
+          inner_dim: Number(body.inner_dim ?? 8),
+          density: Number(body.density ?? 0.25),
+          seed: Number(body.seed ?? 11),
+          atol: Number(body.atol ?? 1e-6),
+          sources: [{ id: `src-${Date.now()}`, role: 'baseline', filename: 'baseline.py', content: DEMO_BASELINE, origin: 'builtin', model_name: null, model_metadata: null }],
+        }
+        setExperiment(created)
+        setAnalysis(null)
+        setSuggestion(null)
+        setRun(null)
+        notify('Experiment saved (demo)')
+        return
+      }
       const created = await api.createExperiment(token, body)
       sessionStorage.setItem(EXPERIMENT_KEY, created.id)
       setExperiment(created)
@@ -129,28 +298,82 @@ export function useLab(notify: (message: string) => void) {
     }),
     saveCandidate: (content: string) => guard(async () => {
       if (!token || !experiment) return
+      if (token === DEMO_TOKEN) {
+        setExperiment({ ...experiment, sources: [...experiment.sources.filter(s => s.role !== 'suggestion'), { id: `src-cand-${Date.now()}`, role: 'suggestion', filename: 'candidate.py', content, origin: 'editor', model_name: null, model_metadata: null }] })
+        notify('Candidate saved (demo). It is not verified until you run it.')
+        return
+      }
       const updated = await api.saveCandidate(token, experiment.id, content)
       setExperiment(updated)
       notify('Candidate saved. It is not verified until you run it.')
     }),
     analyze: () => guard(async () => {
       if (!token || !experiment) return
+      if (token === DEMO_TOKEN) {
+        setAnalysis(createDemoState().analysis)
+        notify('Analysis stored (demo)')
+        return
+      }
       setAnalysis(await api.analyze(token, experiment.id))
       notify('Analysis stored')
     }),
     suggest: () => guard(async () => {
       if (!token || !experiment) return
+      if (token === DEMO_TOKEN) {
+        setSuggestion({ source_id: 'src-sug-demo', content: DEMO_SUGGESTION })
+        notify('Suggestion stored (demo). Approval is not a correctness result.')
+        return
+      }
       setSuggestion(await api.suggest(token, experiment.id))
       await refresh()
       notify('Suggestion stored. Approval is not a correctness result.')
     }),
     review: (decision: 'approved' | 'rejected') => guard(async () => {
       if (!token || !suggestion) return
+      if (token === DEMO_TOKEN) {
+        notify(decision === 'approved' ? 'Suggestion approved for a run (demo).' : 'Suggestion rejected (demo)')
+        return
+      }
       await api.review(token, suggestion.source_id, decision)
       notify(decision === 'approved' ? 'Suggestion approved for a run. Approval is not a correctness result.' : 'Suggestion rejected')
     }),
     startRun: () => guard(async () => {
       if (!token || !experiment) return
+      if (token === DEMO_TOKEN) {
+        const latestSource = [...experiment.sources].reverse().find(s => s.role === 'suggestion' || s.role === 'baseline')?.content ?? ''
+        const fails = latestSource.includes('* 0') || latestSource.includes('zeros')
+        const demoRun = createDemoState().run
+        const nextRun: RunResults = fails
+          ? {
+              ...demoRun,
+              verification: {
+                status: 'fail',
+                max_abs_error: 1.42,
+                max_rel_error: 1.0,
+                mean_abs_error: 0.35,
+                execution_status: 'succeeded',
+                atol: experiment.atol,
+                cases: [{ name: `Seed ${experiment.seed} CSR`, verification_status: 'fail', max_absolute_error: 1.42, max_relative_error: 1.0 }],
+              },
+              benchmark: demoRun.benchmark ? { ...demoRun.benchmark, speedup: null, runtime_improvement_percent: null } : null,
+            }
+          : demoRun
+        setRun(nextRun)
+        setHistory(prev => [{
+          experiment_id: experiment.id,
+          name: experiment.name,
+          project_name: projects.find(p => p.id === experiment.project_id)?.name ?? 'Linear Algebra Core',
+          operator_name: experiment.operator_name,
+          status: 'completed',
+          run_id: `demo-run-${Date.now()}`,
+          run_status: 'succeeded',
+          verification_status: fails ? 'fail' : 'pass',
+          speedup: fails ? null : 1.105,
+          updated_at: new Date().toISOString(),
+        }, ...prev.filter(item => item.experiment_id !== experiment.id)])
+        notify(fails ? 'Verification failed (demo)' : 'Run finished (demo)')
+        return
+      }
       const created = await api.createRun(token, experiment.id)
       let status = created.status
       for (let attempt = 0; attempt < 90 && status !== 'succeeded' && status !== 'failed'; attempt += 1) {
@@ -163,11 +386,27 @@ export function useLab(notify: (message: string) => void) {
     }),
     saveSettings: (body: Partial<Settings>) => guard(async () => {
       if (!token) return
+      if (token === DEMO_TOKEN) {
+        setSettings(prev => (prev ? { ...prev, ...body } : prev))
+        if (body.display_name) setDisplayName(body.display_name)
+        notify('Settings saved (demo)')
+        return
+      }
       setSettings(await api.saveSettings(token, body))
       notify('Settings saved')
     }),
     exportHistory: () => guard(async () => {
       if (!token) return
+      if (token === DEMO_TOKEN) {
+        const csv = 'Experiment,Project,Operator,Verification,Speedup\n' + history.map(h => `"${h.name}","${h.project_name}","${h.operator_name}","${h.verification_status ?? ''}","${h.speedup ?? ''}"`).join('\n')
+        const blob = new Blob([csv], { type: 'text/csv' })
+        const link = document.createElement('a')
+        link.href = URL.createObjectURL(blob)
+        link.download = 'operatorlab-demo-history.csv'
+        link.click()
+        URL.revokeObjectURL(link.href)
+        return
+      }
       const csv = await api.historyCsv(token)
       const blob = new Blob([csv], { type: 'text/csv' })
       const link = document.createElement('a')
