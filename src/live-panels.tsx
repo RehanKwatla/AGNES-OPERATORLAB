@@ -317,11 +317,6 @@ export function LiveWorkspace({
     if (latest) setCandidate(latest.content)
   }, [lab.experiment])
 
-  const executableOperators = useMemo(() => {
-    const execOnly = lab.operators.filter(item => item.executable)
-    return execOnly.length > 0 ? execOnly : lab.operators
-  }, [lab.operators])
-
   const selected = lab.operators.find(item => item.id === operatorId)
 
   const handleUpload = async (file: File) => {
@@ -409,7 +404,7 @@ export function LiveWorkspace({
 
           <label className="field-label" htmlFor="ws-operator">Operator</label>
           <select id="ws-operator" className="form-select" value={operatorId} onChange={event => setOperatorId(event.target.value)}>
-            {executableOperators.map(item => <option key={item.id} value={item.id}>{item.symbol} {item.name}</option>)}
+            {lab.operators.map(item => <option key={item.id} value={item.id}>{item.symbol} {item.name}{item.executable ? '' : ' · catalog only'}</option>)}
           </select>
           {selected && <p className="field-hint">{selected.summary}</p>}
 
