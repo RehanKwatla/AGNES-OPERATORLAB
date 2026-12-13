@@ -447,11 +447,16 @@ export function LiveWorkspace({
 }
 
 export function LiveAnalysis({ lab, go }: { lab: Lab; go: Go }) {
+  const baselineFile = lab.experiment?.sources.find(source => source.role === 'baseline')?.filename ?? 'candidate.py'
+  const tokensText = lab.analysis?.prompt_tokens != null || lab.analysis?.completion_tokens != null
+    ? `${lab.analysis.prompt_tokens ?? 0} in / ${lab.analysis.completion_tokens ?? 0} out`
+    : 'Not returned'
+
   return <>
     <div className="page-heading workspace-heading">
-      <div><div className="eyebrow"><span className="eyebrow-pixel"/>AGNES / AI ANALYSIS</div><h1>Kernel analysis</h1><p>Findings come from the server-side Agnes call. No measured bottleneck is claimed without profiler samples.</p></div>
+      <div><div className="eyebrow"><span className="eyebrow-pixel"/>AGNES / AI ANALYSIS</div><h1>Kernel analysis</h1><p>Findings come from the server-side Agnes call. Every observation is an AI hypothesis until measured by the sandbox.</p></div>
       <div className="heading-actions">
-        <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.suggest().then(() => go('Optimization Workspace')) }}>Generate suggestion</button>
+        <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => lab.suggest()}>Generate suggestion</button>
         <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => lab.analyze()}><Zap size={15}/> Request analysis</button>
       </div>
     </div>
@@ -459,31 +464,57 @@ export function LiveAnalysis({ lab, go }: { lab: Lab; go: Go }) {
     {!lab.analysis && <section className="panel"><p>{lab.experiment ? 'No analysis stored for this session yet.' : 'Save an experiment before requesting analysis.'}</p>{lab.error && <p role="alert">{lab.error}</p>}</section>}
 
     {lab.analysis && <>
+      {/* A. Analysis overview */}
+      <div className="metric-grid" style={{ marginBottom: 14 }}>
+        <div className="metric"><div className="metric-top"><span>Model</span></div><div className="metric-value" style={{ fontSize: 18 }}>{lab.analysis.model}</div></div>
+        <div className="metric metric-blue"><div className="metric-top"><span>Status &amp; duration</span></div><div className="metric-value" style={{ fontSize: 18 }}>Completed · {lab.analysis.duration_ms} ms</div></div>
+        <div className="metric"><div className="metric-top"><span>Tokens consumed</span></div><div className="metric-value" style={{ fontSize: 18 }}>{tokensText}</div></div>
+        <div className="metric"><div className="metric-top"><span>Operator · Source</span></div><div className="metric-value" style={{ fontSize: 16 }}>{lab.experiment?.operator_name ?? 'Sparse GEMM'} · {baselineFile}</div></div>
+      </div>
+
       <div className="analysis-banner">
         <div className="analysis-mark"><Activity size={18}/></div>
         <div>
-          <div className="section-kicker">{lab.analysis.model.toUpperCase()} · {lab.analysis.prompt_version} · {lab.analysis.duration_ms} MS</div>
+          <div className="section-kicker">{lab.analysis.prompt_version.toUpperCase()} · RETRIES {lab.analysis.retry_count}</div>
           <h2>{lab.analysis.summary}</h2>
-          <p>Tokens: {lab.analysis.prompt_tokens ?? 'not returned'} in / {lab.analysis.completion_tokens ?? 'not returned'} out · retries {lab.analysis.retry_count}</p>
+          <p>Generated from the submitted source. Findings below are AI hypotheses, not profiler measurements.</p>
         </div>
       </div>
 
+      {/* B & C. Bottleneck detection & optimization recommendations */}
       <section className="panel">
-        <div className="panel-heading"><div><div className="section-kicker">FINDINGS</div><h2>Optimization opportunities</h2></div><span className="status status-warn"><i/>{lab.analysis.findings.length} findings</span></div>
+        <div className="panel-heading"><div><div className="section-kicker">BOTTLENECKS &amp; RECOMMENDATIONS</div><h2>Structured findings</h2></div><span className="status status-warn"><i/>{lab.analysis.findings.length} findings</span></div>
         <div className="bottleneck-list">
           {lab.analysis.findings.map((finding, idx) => (
             <div className="bottleneck" key={finding.title}>
               <span className="finding-no">{String(idx + 1).padStart(2, '0')}</span>
               <div className="finding-body">
                 <div className="finding-title">
-                  <b>{finding.severity.toUpperCase()}: {finding.title}</b>
-                  <span>{finding.measured ? 'Measured' : 'Not a measurement'}</span>
+                  <b>Finding {String(idx + 1).padStart(2, '0')} — {finding.title}</b>
+                  <span className={`status status-${finding.severity === 'high' ? 'warn' : 'blue'}`}><i/>{finding.severity.toUpperCase()} · {finding.measured ? 'Measured' : 'AI hypothesis · Not a measurement'}</span>
                 </div>
-                <p>{finding.evidence}</p>
-                <p><b>Action:</b> {finding.action}</p>
+                <p><b>Observation / Evidence:</b> {finding.evidence}</p>
+                <p><b>Recommendation:</b> {finding.action}</p>
               </div>
             </div>
           ))}
+        </div>
+      </section>
+
+      {/* D & E. Suggested candidate code preview & actions */}
+      <section className="panel" style={{ marginTop: 14 }}>
+        <div className="panel-heading">
+          <div><div className="section-kicker">SUGGESTED CANDIDATE CODE</div><h2>{lab.suggestion ? 'Candidate ready for review' : 'No candidate generated yet'}</h2></div>
+          <span className="small-label">HUMAN REVIEW REQUIRED BEFORE EXECUTION</span>
+        </div>
+        {lab.suggestion ? (
+          <pre className="code-editor" style={{ margin: '10px 0 14px', padding: 12, border: '1px solid #e6e6e6' }}>{lab.suggestion.content}</pre>
+        ) : (
+          <p style={{ margin: '10px 0 14px' }}>Click <b>Generate suggestion</b> to create a proposed candidate from this analysis.</p>
+        )}
+        <div className="toolbar">
+          <button className="button button-primary" disabled={!lab.suggestion} onClick={() => go('Optimization Workspace')}>View optimization &amp; compare with baseline <ArrowRight size={14}/></button>
+          <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => lab.suggest()}>Generate another suggestion</button>
         </div>
       </section>
     </>}
@@ -493,7 +524,42 @@ export function LiveAnalysis({ lab, go }: { lab: Lab; go: Go }) {
 export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
   const baseline = lab.experiment?.sources.find(source => source.role === 'baseline')?.content ?? ''
   const suggestion = lab.suggestion?.content ?? ''
-  const baselineLines = useMemo(() => new Set(baseline.split('\n').map(line => line.trim())), [baseline])
+
+  const diff = useMemo(() => {
+    const baseArr = baseline ? baseline.split('\n') : []
+    const sugArr = suggestion ? suggestion.split('\n') : []
+    const baseSet = new Set(baseArr.map(l => l.trim()))
+    const sugSet = new Set(sugArr.map(l => l.trim()))
+
+    const baseDecorated = baseArr.map((line, i) => {
+      const trimmed = line.trim()
+      const samePos = sugArr[i]?.trim() === trimmed
+      const inSug = sugSet.has(trimmed)
+      const kind = !suggestion ? 'same' : samePos ? 'same' : !inSug && sugArr[i] !== undefined ? 'modified' : !inSug ? 'removed' : 'same'
+      return { line, kind }
+    })
+    const sugDecorated = sugArr.map((line, i) => {
+      const trimmed = line.trim()
+      const samePos = baseArr[i]?.trim() === trimmed
+      const inBase = baseSet.has(trimmed)
+      const kind = !baseline ? 'same' : samePos ? 'same' : !inBase && baseArr[i] !== undefined ? 'modified' : !inBase ? 'added' : 'same'
+      return { line, kind }
+    })
+    const addedCount = sugDecorated.filter(x => x.kind === 'added' || x.kind === 'modified').length
+    const removedCount = baseDecorated.filter(x => x.kind === 'removed' || x.kind === 'modified').length
+    return { baseDecorated, sugDecorated, addedCount, removedCount }
+  }, [baseline, suggestion])
+
+  const isCurrentVersionReviewed = Boolean(lab.suggestion && lab.reviewState.source_id === lab.suggestion.source_id)
+  const decision = isCurrentVersionReviewed ? lab.reviewState.decision : 'awaiting'
+
+  let lifecycleLabel = 'Awaiting review'
+  let lifecycleTone: 'blue' | 'good' | 'warn' = 'blue'
+  if (lab.run?.verification?.status === 'pass') { lifecycleLabel = 'Verification passed'; lifecycleTone = 'good' }
+  else if (lab.run?.verification?.status === 'fail') { lifecycleLabel = 'Verification failed'; lifecycleTone = 'warn' }
+  else if (lab.busy) { lifecycleLabel = 'Execution started'; lifecycleTone = 'blue' }
+  else if (decision === 'approved') { lifecycleLabel = 'Approved for execution'; lifecycleTone = 'good' }
+  else if (decision === 'rejected') { lifecycleLabel = 'Rejected'; lifecycleTone = 'warn' }
 
   const copyText = async (text: string) => {
     try { await navigator.clipboard.writeText(text) } catch { /* ignore */ }
@@ -501,23 +567,45 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
 
   return <>
     <div className="page-heading workspace-heading">
-      <div><div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / REVIEW</div><h1>Optimization review</h1><p>The original baseline stays stored. Approving a suggestion does not mark it correct.</p></div>
+      <div><div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / REVIEW</div><h1>Optimization review</h1><p>Approval authorizes execution; it does not establish correctness. Changing the candidate requires re-approval.</p></div>
       <div className="heading-actions">
-        <button className="button button-secondary" disabled={!lab.suggestion || lab.busy} onClick={() => lab.review('rejected')}>Reject</button>
-        <button className="button button-primary" disabled={!lab.suggestion || lab.busy} onClick={() => { void lab.review('approved').then(() => go('Execution Monitor')) }}>Approve for a run</button>
+        <span className={`status status-${lifecycleTone}`} style={{ alignSelf: 'center', marginRight: 6 }}><i/>{lifecycleLabel}</span>
+        <button className="button button-secondary" disabled={!lab.suggestion || lab.busy} onClick={() => lab.review('rejected')}>Reject suggestion</button>
+        <button className="button button-primary" disabled={!lab.suggestion || lab.busy} onClick={() => lab.review('approved')}>Approve for a run</button>
+        {decision === 'approved' && (
+          <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.startRun(); go('Execution Monitor') }}><Play size={15}/> Run approved</button>
+        )}
       </div>
     </div>
 
+    {/* D & E. Human approval callout & status */}
+    <div className="review-callout">
+      <div className="review-check"><CheckCircle2 size={15}/></div>
+      <div>
+        <b>Candidate review · {lifecycleLabel}</b>
+        <span>
+          {decision === 'approved' && `Approved by ${lab.reviewState.reviewer ?? lab.displayName} for version ${lab.suggestion?.source_id.slice(0, 8)}. Ready for sandboxed execution.`}
+          {decision === 'rejected' && `Rejected by ${lab.reviewState.reviewer ?? lab.displayName}. Execution is blocked until a new suggestion is generated and approved.`}
+          {decision === 'awaiting' && 'Inspect the line-level diff below and approve or reject before executing in the sandbox.'}
+        </span>
+      </div>
+      <span className="review-tag">{decision.toUpperCase()}</span>
+    </div>
+
+    {/* A & B. Side-by-side code comparison with Green/Red/Yellow line-level diff */}
     <div className="code-compare">
       <section className="code-pane">
         <div className="code-pane-head">
-          <span><i className="source-dot"/>Baseline</span>
-          <div><button className="icon-button" aria-label="Copy baseline" onClick={() => void copyText(baseline)}><Copy size={14}/></button></div>
+          <span><i className="source-dot"/>Baseline (Original code)</span>
+          <div><span className="change-count" style={{ color: '#b91c1c' }}>−{diff.removedCount}</span><button className="icon-button" aria-label="Copy baseline" onClick={() => void copyText(baseline)}><Copy size={14}/></button></div>
         </div>
         <div className="diff-code">
-          {(baseline || 'No baseline loaded.').split('\n').map((line, i) => (
-            <div className="diff-line" key={i}><span>{String(i + 1).padStart(2, '0')}</span><code>{line || ' '}</code></div>
-          ))}
+          {baseline ? diff.baseDecorated.map((item, i) => (
+            <div className={`diff-line ${item.kind === 'removed' ? 'line-removed' : item.kind === 'modified' ? 'line-modified' : ''}`} key={i}>
+              <span>{String(i + 1).padStart(2, '0')}</span>
+              <code>{item.line || ' '}</code>
+            </div>
+          )) : <div className="diff-line"><span>01</span><code>No baseline loaded.</code></div>}
         </div>
       </section>
 
@@ -525,15 +613,35 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
 
       <section className="code-pane">
         <div className="code-pane-head">
-          <span><i className="diff-dot"/>Agnes suggestion</span>
-          <div><button className="icon-button" aria-label="Copy suggestion" onClick={() => void copyText(suggestion)}><Copy size={14}/></button></div>
+          <span><i className="diff-dot"/>Agnes suggestion (Proposed)</span>
+          <div><span className="change-count">+{diff.addedCount}</span><button className="icon-button" aria-label="Copy suggestion" onClick={() => void copyText(suggestion)}><Copy size={14}/></button></div>
         </div>
         <div className="diff-code">
-          {(suggestion || 'No Agnes suggestion stored.').split('\n').map((line, i) => {
-            const added = Boolean(suggestion) && !baselineLines.has(line.trim())
-            return <div className={`diff-line ${added ? 'line-added' : ''}`} key={i}><span>{String(i + 1).padStart(2, '0')}</span><code>{line || ' '}</code></div>
-          })}
+          {suggestion ? diff.sugDecorated.map((item, i) => (
+            <div className={`diff-line ${item.kind === 'added' ? 'line-added' : item.kind === 'modified' ? 'line-modified' : ''}`} key={i}>
+              <span>{String(i + 1).padStart(2, '0')}</span>
+              <code>{item.line || ' '}</code>
+            </div>
+          )) : <div className="diff-line"><span>01</span><code>No Agnes suggestion stored.</code></div>}
         </div>
+      </section>
+    </div>
+
+    {/* C. Explanation of changes */}
+    <div className="optimization-bottom">
+      <section className="panel explain-panel">
+        <div className="section-kicker">EXPLANATION OF CHANGES</div>
+        <h2>What changed &amp; why Agnes suggested it</h2>
+        <p><b>What changed:</b> {diff.addedCount} line(s) added/modified and {diff.removedCount} line(s) removed/modified compared to the stored baseline.</p>
+        <p><b>Why Agnes suggested it:</b> {lab.analysis?.summary ?? 'Targets structural overhead identified in the baseline sparse kernel.'}</p>
+        <p><b>Correctness &amp; compatibility risks:</b> Format assumptions or edge-case sparsity patterns can still violate <code>atol</code>; SciPy CSR verification is required after execution.</p>
+      </section>
+      <section className="panel change-panel">
+        <div className="section-kicker">DIFF LEGEND &amp; AUDIT</div>
+        <h2>Line-level color key</h2>
+        <div className="change-stat"><span className="added-box">+{diff.addedCount}</span><span>Green: added lines · Yellow: modified lines</span></div>
+        <div className="change-stat"><span className="removed-box">−{diff.removedCount}</span><span>Red: removed lines from baseline</span></div>
+        <div className="change-stat"><span className="unchanged-box">~</span><span>Candidate version: {lab.suggestion?.source_id.slice(0, 12) ?? 'none'}</span></div>
       </section>
     </div>
   </>
