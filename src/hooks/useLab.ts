@@ -122,6 +122,7 @@ export function useLab(notify: (message: string) => void) {
   const [experiment, setExperiment] = useState<Experiment | null>(null)
   const [analysis, setAnalysis] = useState<Analysis | null>(null)
   const [suggestion, setSuggestion] = useState<{ source_id: string; content: string } | null>(null)
+  const [reviewState, setReviewState] = useState<{ source_id: string; decision: 'awaiting' | 'approved' | 'rejected'; reviewer: string | null }>({ source_id: '', decision: 'awaiting', reviewer: null })
   const [run, setRun] = useState<RunResults | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -202,7 +203,7 @@ export function useLab(notify: (message: string) => void) {
   }
 
   return {
-    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, run, busy, error, health,
+    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, busy, error, health,
     demoLogin: () => guard(async () => {
       if (health === 'ok') {
         try {
@@ -320,21 +321,26 @@ export function useLab(notify: (message: string) => void) {
     suggest: () => guard(async () => {
       if (!token || !experiment) return
       if (token === DEMO_TOKEN) {
-        setSuggestion({ source_id: 'src-sug-demo', content: DEMO_SUGGESTION })
+        setSuggestion({ source_id: `src-sug-${Date.now()}`, content: DEMO_SUGGESTION })
+        setReviewState({ source_id: '', decision: 'awaiting', reviewer: null })
         notify('Suggestion stored (demo). Approval is not a correctness result.')
         return
       }
-      setSuggestion(await api.suggest(token, experiment.id))
+      const nextSuggestion = await api.suggest(token, experiment.id)
+      setSuggestion(nextSuggestion)
+      setReviewState({ source_id: nextSuggestion.source_id, decision: 'awaiting', reviewer: null })
       await refresh()
       notify('Suggestion stored. Approval is not a correctness result.')
     }),
     review: (decision: 'approved' | 'rejected') => guard(async () => {
       if (!token || !suggestion) return
       if (token === DEMO_TOKEN) {
+        setReviewState({ source_id: suggestion.source_id, decision, reviewer: displayName })
         notify(decision === 'approved' ? 'Suggestion approved for a run (demo).' : 'Suggestion rejected (demo)')
         return
       }
       await api.review(token, suggestion.source_id, decision)
+      setReviewState({ source_id: suggestion.source_id, decision, reviewer: displayName })
       notify(decision === 'approved' ? 'Suggestion approved for a run. Approval is not a correctness result.' : 'Suggestion rejected')
     }),
     startRun: () => guard(async () => {
