@@ -42,6 +42,11 @@ def seed() -> None:
             db.add(Project(workspace_id=workspace.id, name=settings.seed_project_name, description="Seeded local project. No runs are invented.", status="active"))
             db.add(UserSettings(user_id=user.id, timezone="Asia/Kolkata"))
             db.commit()
+        else:
+            # Keep the explicit public demo account usable after its password
+            # is first added to a deployment's environment configuration.
+            user.password_hash = hash_password(settings.seed_user_password)
+            db.commit()
     finally:
         db.close()
 

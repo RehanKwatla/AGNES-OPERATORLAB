@@ -387,7 +387,12 @@ export function LiveWorkspace({
         <div className="toolbar" style={{ marginTop: 12 }}>
           <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => lab.saveCandidate(candidate)}>Save candidate</button>
           <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.analyze(); go('AI Analysis') }}>Analyze with Agnes</button>
-          <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.startRun(); go('Execution Monitor') }}><Play size={15}/> Run &amp; verify</button>
+          <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={async () => {
+            const saved = await lab.saveCandidate(candidate)
+            if (!saved) return
+            go('Execution Monitor')
+            await lab.startRun()
+          }}><Play size={15}/> {lab.busy ? 'Saving / running…' : 'Run &amp; verify'}</button>
         </div>
       </div>
 
@@ -451,12 +456,13 @@ export function LiveAnalysis({ lab, go }: { lab: Lab; go: Go }) {
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>AGNES / AI ANALYSIS</div><h1>Kernel analysis</h1><p>Findings come from the server-side Agnes call. Every observation is an AI hypothesis until measured by the sandbox.</p></div>
       <div className="heading-actions">
-        <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => lab.suggest()}>Generate suggestion</button>
-        <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => lab.analyze()}><Zap size={15}/> Request analysis</button>
+        <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.suggest() }}>{lab.busy ? 'Generating…' : 'Generate suggestion'}</button>
+        <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.analyze() }}><Zap size={15}/> {lab.busy ? 'Analyzing…' : 'Request analysis'}</button>
       </div>
     </div>
 
-    {!lab.analysis && <section className="panel"><p>{lab.experiment ? 'No analysis stored for this session yet.' : 'Save an experiment before requesting analysis.'}</p>{lab.error && <p role="alert">{lab.error}</p>}</section>}
+    {lab.error && <section className="panel" role="alert" style={{ marginBottom: 14 }}><p>{lab.error}</p></section>}
+    {!lab.analysis && <section className="panel"><p>{lab.experiment ? 'No analysis stored for this session yet.' : 'Save an experiment before requesting analysis.'}</p></section>}
 
     {lab.analysis && <>
       {/* A. Analysis overview */}
@@ -573,6 +579,8 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
       </div>
     </div>
 
+    {lab.error && <section className="panel" role="alert" style={{ marginBottom: 14 }}><p>{lab.error}</p></section>}
+
     {/* D & E. Human approval callout & status */}
     <div className="review-callout">
       <div className="review-check"><CheckCircle2 size={15}/></div>
@@ -650,7 +658,7 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / EXECUTION MONITOR</div><h1>Run monitor</h1><p>{lab.busy ? 'Waiting for the sandboxed worker.' : 'The status below is the stored run from the API.'}</p></div>
       <div className="heading-actions">
         {verificationStatus && <button className="button button-secondary" onClick={() => go('Verification Center')}><ShieldCheck size={15}/> View verification</button>}
-        <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => lab.startRun()}><Play size={15}/> Run</button>
+        <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.startRun() }}><Play size={15}/> {lab.busy ? 'Running…' : 'Run'}</button>
       </div>
     </div>
 
@@ -673,6 +681,7 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
       <p style={{ marginTop: 8 }}>Run status: <b>{status ?? (lab.busy ? 'running' : 'not started')}</b></p>
       <p>Verification: <b>{verificationStatus ?? 'not run'}</b></p>
       {lab.run?.run.error_message && <p role="alert">{lab.run.run.error_message}</p>}
+      {lab.error && <p role="alert">{lab.error}</p>}
     </section>
   </>
 }
@@ -680,6 +689,12 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
 export function LiveVerification({ lab, go }: { lab: Lab; go: Go }) {
   const verification = lab.run?.verification
   const passed = verification?.status === 'pass'
+  const outputCase = verification?.cases.find(item => item.name === 'Configured input' && Array.isArray(item.candidate_output_preview))
+    ?? verification?.cases.find(item => Array.isArray(item.candidate_output_preview))
+  const outputPreview = Array.isArray(outputCase?.candidate_output_preview)
+    ? outputCase.candidate_output_preview as Array<Array<number | null>>
+    : []
+  const outputMeta = outputCase?.candidate_output as { shape?: number[]; dtype?: string; nbytes?: number } | undefined
   return <>
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>VALIDATE / VERIFICATION CENTER</div><h1>Verification center</h1><p>Pass requires the numerical comparison against SciPy CSR. A finished process is not enough.</p></div>
@@ -698,6 +713,22 @@ export function LiveVerification({ lab, go }: { lab: Lab; go: Go }) {
         </div>
         <div className="verify-tolerance"><span>TOLERANCE</span><b>≤ {verification.atol}</b></div>
       </div>
+
+      {outputPreview.length > 0 && <section className="panel" style={{ marginTop: 14 }}>
+        <div className="panel-heading">
+          <div><div className="section-kicker">CANDIDATE OUTPUT</div><h2>{String(outputCase?.name ?? 'Configured input')}</h2></div>
+          <span className="small-label">{outputMeta?.shape?.join(' × ') ?? 'matrix'} · {outputMeta?.dtype ?? 'numeric'} · {outputMeta?.nbytes ?? '—'} bytes</span>
+        </div>
+        <p>First 8 × 8 values returned by the executed candidate.</p>
+        <div className="table-scroll" style={{ marginTop: 10 }}>
+          <table className="data-table" style={{ width: 'auto', minWidth: 0 }}>
+            <tbody>{outputPreview.map((row, rowIndex) => <tr key={rowIndex}>
+              <th scope="row">{rowIndex}</th>
+              {row.map((value, colIndex) => <td className="mono-value" key={colIndex}>{value == null ? '—' : Number(value.toPrecision(6))}</td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </section>}
 
       <section className="panel table-panel verification-table">
         <div className="panel-heading"><div><div className="section-kicker">TEST MATRIX</div><h2>Numerical test cases</h2></div></div>

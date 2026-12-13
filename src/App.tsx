@@ -79,7 +79,7 @@ function App() {
     </aside>
     {mobileNav&&<button className="scrim" aria-label="Close navigation overlay" onClick={()=>setMobileNav(false)}/>}
     <main className="main-area">
-      <header className="topbar"><div className="top-left"><button className="icon-button menu-button" aria-label="Open navigation" onClick={()=>setMobileNav(true)}><Menu size={19}/></button><div className="breadcrumbs"><span>Atlas Research</span><ChevronRight size={13}/><b>{page}</b></div></div><div className="top-actions"><div className="system-status"><i/>{lab.health==='ok'?'API READY':lab.health==='offline'?'API OFFLINE':'CHECKING API'}</div><button className="top-avatar" onClick={()=>go('Settings')} aria-label="Account settings">{initials(lab.displayName)}</button></div></header>
+      <header className="topbar"><div className="top-left"><button className="icon-button menu-button" aria-label="Open navigation" onClick={()=>setMobileNav(true)}><Menu size={19}/></button><div className="breadcrumbs"><span>Atlas Research</span><ChevronRight size={13}/><b>{page}</b></div></div><div className="top-actions"><div className="system-status"><i/>{lab.token==='demo-session'?'LOCAL DEMO':lab.health==='ok'?'API READY':lab.health==='offline'?'API OFFLINE':'CHECKING API'}</div><button className="top-avatar" onClick={()=>go('Settings')} aria-label="Account settings">{initials(lab.displayName)}</button></div></header>
       <div className="content-wrap">
         {page==='Dashboard'&&<LiveDashboard lab={lab} go={go}/>}
         {page==='Projects'&&<LiveProjects lab={lab} go={go}/>}

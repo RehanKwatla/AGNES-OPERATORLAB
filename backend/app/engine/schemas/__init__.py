@@ -49,6 +49,7 @@ class CaseReport(BaseModel):
     candidate_memory: MemoryStats | None
     baseline_output: OutputMeta | None
     candidate_output: OutputMeta | None
+    candidate_output_preview: list[list[float | None]] | None = None
     speedup: float | None
     runtime_improvement_percent: float | None
     input_sha256: str
