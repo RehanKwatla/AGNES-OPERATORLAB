@@ -6,7 +6,21 @@ const EXPERIMENT_KEY = 'operatorlab-experiment'
 const DEMO_TOKEN = 'demo-session'
 
 const DEMO_OPERATORS: Operator[] = [
-  { id: 'op-sparse-gemm', code: 'sparse_gemm', name: 'Sparse GEMM', category: 'Matrix', summary: 'Sparse matrix multiplication · CSR', tag: 'SPARSE · CSR', symbol: '▤', executable: true },
+  { id: 'op-sparse-gemm', code: 'sparse-gemm', name: 'Sparse GEMM', category: 'Matrix', summary: 'Sparse matrix multiplication · CSR', tag: 'SPARSE · CSR', symbol: '▤', executable: true },
+  { id: 'op-blocked-gemm', code: 'blocked-gemm', name: 'Blocked GEMM', category: 'Matrix', summary: 'Cache-aware dense matrix multiplication', tag: 'MATRIX · O(n³)', symbol: '▦', executable: false },
+  { id: 'op-batched-gemm', code: 'batched-gemm', name: 'Batched GEMM', category: 'Matrix', summary: 'Grouped matrix products across batches', tag: 'BATCH · GPU', symbol: '▧', executable: false },
+  { id: 'op-tiled-attention', code: 'tiled-attention', name: 'Tiled attention', category: 'Neural', summary: 'Memory-efficient scaled dot product', tag: 'NEURAL · GPU', symbol: '◈', executable: false },
+  { id: 'op-flash-attention', code: 'flash-attention', name: 'Flash attention', category: 'Neural', summary: 'Fused attention with tiled memory access', tag: 'NEURAL · FUSED', symbol: '◉', executable: false },
+  { id: 'op-layer-normalization', code: 'layer-normalization', name: 'Layer normalization', category: 'Neural', summary: 'Stable normalization across feature axes', tag: 'NEURAL · VECTOR', symbol: '⊙', executable: false },
+  { id: 'op-radix-4-fft', code: 'radix-4-fft', name: 'Radix-4 FFT', category: 'Signal', summary: 'Factorized fast Fourier transform', tag: 'SIGNAL · O(n log n)', symbol: '⌁', executable: false },
+  { id: 'op-fft-2d', code: 'fft-2d', name: '2D FFT', category: 'Signal', summary: 'Separable transform for image workloads', tag: 'SIGNAL · 2D', symbol: '▦', executable: false },
+  { id: 'op-fir-convolution', code: 'fir-convolution', name: 'FIR convolution', category: 'Signal', summary: 'Windowed finite impulse response filter', tag: 'SIGNAL · FIR', symbol: '∿', executable: false },
+  { id: 'op-tree-reduction', code: 'tree-reduction', name: 'Tree reduction', category: 'Vector', summary: 'Parallel reduction with stable accumulation', tag: 'VECTOR · SIMD', symbol: '⊞', executable: false },
+  { id: 'op-prefix-scan', code: 'prefix-scan', name: 'Prefix scan', category: 'Vector', summary: 'Parallel inclusive and exclusive scan', tag: 'VECTOR · SCAN', symbol: '⇶', executable: false },
+  { id: 'op-dot-product', code: 'dot-product', name: 'Dot product', category: 'Vector', summary: 'Fused multiply and accumulate reduction', tag: 'VECTOR · FMA', symbol: '·', executable: false },
+  { id: 'op-stencil-3d', code: 'stencil-3d', name: 'Stencil 3D', category: 'Stencil', summary: 'Local neighborhood updates on a grid', tag: 'STENCIL · 3D', symbol: '▧', executable: false },
+  { id: 'op-finite-difference', code: 'finite-difference', name: 'Finite difference', category: 'Stencil', summary: 'Grid-based derivatives with fixed spacing', tag: 'STENCIL · PDE', symbol: '▥', executable: false },
+  { id: 'op-laplacian-3d', code: 'laplacian-3d', name: 'Laplacian 3D', category: 'Stencil', summary: '3D second derivative over a voxel grid', tag: 'STENCIL · 3D', symbol: '▦', executable: false },
 ]
 
 const DEMO_BASELINE = `def sparse_gemm(A, B):\n    return A @ B\n`
@@ -346,6 +360,10 @@ export function useLab(notify: (message: string) => void) {
     startRun: () => guard(async () => {
       if (!token || !experiment) return
       if (token === DEMO_TOKEN) {
+        const op = (operators.length > 0 ? operators : DEMO_OPERATORS).find(item => item.id === experiment.operator_id)
+        if (op && !op.executable) {
+          throw new ApiError(422, 'operator_not_executable', `${op.name} is catalog-only. Only Sparse GEMM is executable.`)
+        }
         const latestSource = [...experiment.sources].reverse().find(s => s.role === 'suggestion' || s.role === 'baseline')?.content ?? ''
         const fails = latestSource.includes('* 0') || latestSource.includes('zeros')
         const demoRun = createDemoState().run
