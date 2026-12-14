@@ -9,3 +9,4 @@ __pycache__/
 .pytest_cache/
 *.pyc
 .mypy_cache/
+.DS_Store
