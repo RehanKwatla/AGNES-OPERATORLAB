@@ -253,7 +253,7 @@ Base path: `/api/v1`. Authenticated routes require `Authorization: Bearer <token
 | `GET, POST` | `/experiments` | Yes | List and create experiments |
 | `GET, DELETE` | `/experiments/{id}` | Yes | Read or delete an experiment |
 | `POST` | `/experiments/{id}/candidate` | Yes | Store an editor candidate (does not verify) |
-| `POST` | `/experiments/{id}/analysis` | Yes | Request server-side Agnes static review (fails closed if unconfigured) |
+| `GET, POST` | `/experiments/{id}/analysis` | Yes | Read stored analysis or request server-side Agnes static review (fails closed if unconfigured) |
 | `POST` | `/experiments/{id}/suggestions` | Yes | Store an Agnes candidate while preserving baseline |
 | `POST` | `/sources/{id}/review` | Yes | Approve or reject a suggestion (records reviewer identity) |
 | `POST` | `/runs` | Yes | Queue/execute experiment in isolated subprocess |
@@ -274,5 +274,5 @@ Base path: `/api/v1`. Authenticated routes require `Authorization: Bearer <token
 See [docs/SECURITY.md](docs/SECURITY.md) for the full threat model:
 
 - **Credential Protection:** `JWT_SECRET` (minimum 16 chars) and `AGNES_API_KEY` remain strictly server-side. Worker subprocesses receive a stripped environment.
-- **Process & Filesystem Isolation:** Candidate code runs via `python -I` in a private temporary directory with wall-clock/CPU timeouts, a 32 MB output cap, and macOS `sandbox-exec` rules denying network access and `.env` reads.
+- **Process & Filesystem Isolation:** Candidate code runs via `python -I` in a private temporary directory with wall-clock/CPU timeouts and a 32 MB output cap. On macOS, `sandbox-exec` also denies network access and `.env` reads (on Linux containers, isolation relies on `python -I`, stripped environment variables, and resource limits).
 - **Ownership & Input Guards:** Cross-account resource access returns `404` rather than `403`. Queries use SQLAlchemy bound parameters, and validation errors omit submitted input values to prevent password echoing.
