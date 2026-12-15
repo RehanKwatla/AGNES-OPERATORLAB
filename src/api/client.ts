@@ -68,6 +68,19 @@ export type ScalingSweepResponse = {
   atol: number
   points: ScalingSweepPoint[]
 }
+export type CompareRunSide = {
+  run_id: string
+  execution_status: string
+  verification_status: string | null
+  successful_optimization: boolean
+  speedup: number | null
+  candidate_median_seconds: number | null
+  max_abs_error: number | null
+}
+export type CompareRunsResponse = {
+  left: CompareRunSide
+  right: CompareRunSide
+}
 
 export const api = {
   health: () => request<{ status: string }>('/api/v1/health'),
@@ -88,6 +101,7 @@ export const api = {
   runStatus: (token: string, runId: string) => request<{ status: string }>(`/api/v1/runs/${runId}/status`, { token }),
   runResults: (token: string, runId: string) => request<RunResults>(`/api/v1/runs/${runId}/results`, { token }),
   runScalingSweep: (token: string, experimentId: string, sizes: number[] = [64, 128, 256, 512]) => request<ScalingSweepResponse>(`/api/v1/experiments/${experimentId}/scaling-sweep`, { method: 'POST', token, body: { sizes } }),
+  compareRuns: (token: string, leftRunId: string, rightRunId: string) => request<CompareRunsResponse>(`/api/v1/benchmarks/compare?left=${encodeURIComponent(leftRunId)}&right=${encodeURIComponent(rightRunId)}`, { token }),
   history: (token: string) => request<{ items: HistoryItem[] }>('/api/v1/history?limit=100', { token }),
   activity: (token: string) => request<{ items: ActivityItem[] }>('/api/v1/activity?limit=20', { token }),
   settings: (token: string) => request<Settings>('/api/v1/settings', { token }),

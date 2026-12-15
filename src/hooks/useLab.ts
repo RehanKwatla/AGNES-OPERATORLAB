@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type ActivityItem, type Analysis, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type ScalingSweepResponse, type Settings } from '../api/client'
+import { ApiError, api, type ActivityItem, type Analysis, type CompareRunsResponse, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type ScalingSweepResponse, type Settings } from '../api/client'
 
 const TOKEN_KEY = 'operatorlab-token'
 const EXPERIMENT_KEY = 'operatorlab-experiment'
@@ -96,6 +96,7 @@ export function useLab(notify: (message: string) => void) {
   const [reviewState, setReviewState] = useState<{ source_id: string; decision: 'awaiting' | 'approved' | 'rejected'; reviewer: string | null }>({ source_id: '', decision: 'awaiting', reviewer: null })
   const [run, setRun] = useState<RunResults | null>(null)
   const [scalingSweep, setScalingSweep] = useState<ScalingSweepResponse | null>(null)
+  const [comparison, setComparison] = useState<CompareRunsResponse | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [health, setHealth] = useState<'checking' | 'ok' | 'offline'>('checking')
@@ -195,7 +196,7 @@ export function useLab(notify: (message: string) => void) {
   }
 
   return {
-    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, busy, error, health,
+    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health,
     demoLogin: () => guard(async () => {
       if (health === 'ok') {
         try {
@@ -241,6 +242,16 @@ export function useLab(notify: (message: string) => void) {
       const sweep = await api.runScalingSweep(token, experiment.id, sizes)
       setScalingSweep(sweep)
       notify(`Completed scaling sweep (${sizes.join(', ')})`)
+    }),
+    compareRuns: (leftRunId: string, rightRunId: string) => guard(async () => {
+      if (!token) return
+      if (token === DEMO_TOKEN) {
+        notify('Connect the live backend API to compare persisted runs.')
+        return
+      }
+      const res = await api.compareRuns(token, leftRunId, rightRunId)
+      setComparison(res)
+      notify('Loaded side-by-side run comparison')
     }),
     login: (email: string, password: string) => guard(async () => {
       const result = await api.login({ email, password })

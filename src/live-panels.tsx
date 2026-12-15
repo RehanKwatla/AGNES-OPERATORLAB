@@ -757,6 +757,11 @@ export function LiveVerification({ lab, go }: { lab: Lab; go: Go }) {
 
 export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
   const [tab, setTab] = useState<'Runtime' | 'Memory'>('Runtime')
+  const runChoices = useMemo(() => lab.history.filter(item => Boolean(item.run_id)), [lab.history])
+  const [leftRunId, setLeftRunId] = useState('')
+  const [rightRunId, setRightRunId] = useState('')
+  const activeLeft = leftRunId || runChoices[0]?.run_id || ''
+  const activeRight = rightRunId || runChoices[1]?.run_id || runChoices[0]?.run_id || ''
   const benchmark = lab.run?.benchmark
   const verified = lab.run?.verification?.status === 'pass'
 
@@ -904,6 +909,87 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
         </section>
       )
     })()}
+
+    <section className="panel" style={{ marginTop: 18 }}>
+      <div className="panel-heading">
+        <div>
+          <div className="section-kicker">SIDE-BY-SIDE COMPARISON</div>
+          <h2>Compare any two recorded runs</h2>
+        </div>
+        <button
+          className="button button-secondary"
+          disabled={!activeLeft || !activeRight || lab.busy}
+          onClick={() => void lab.compareRuns(activeLeft, activeRight)}
+        >
+          Compare runs
+        </button>
+      </div>
+
+      {runChoices.length === 0 ? (
+        <p>No completed runs available in history yet.</p>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 14 }}>
+          <label className="field">
+            <span>LEFT RUN (BASELINE / A)</span>
+            <select value={activeLeft} onChange={e => setLeftRunId(e.target.value)}>
+              {runChoices.map(item => (
+                <option key={`l-${item.run_id}`} value={item.run_id || ''}>
+                  {item.name} · {item.verification_status ?? item.run_status ?? 'recorded'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>RIGHT RUN (CANDIDATE / B)</span>
+            <select value={activeRight} onChange={e => setRightRunId(e.target.value)}>
+              {runChoices.map(item => (
+                <option key={`r-${item.run_id}`} value={item.run_id || ''}>
+                  {item.name} · {item.verification_status ?? item.run_status ?? 'recorded'}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+
+      {lab.comparison && (
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>SIDE</th>
+                <th>RUN ID</th>
+                <th>VERIFICATION</th>
+                <th>OPTIMIZATION VALID</th>
+                <th>CANDIDATE MEDIAN</th>
+                <th>MAX ABS ERROR</th>
+                <th>SPEEDUP</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                { label: 'Left (A)', data: lab.comparison.left },
+                { label: 'Right (B)', data: lab.comparison.right },
+              ].map(({ label, data }) => (
+                <tr key={label}>
+                  <td><b>{label}</b></td>
+                  <td><code>{data.run_id.slice(0, 8)}</code></td>
+                  <td>
+                    <span className={`status ${data.verification_status === 'pass' ? 'status-pass' : 'status-fail'}`}>
+                      {(data.verification_status || data.execution_status).toUpperCase()}
+                    </span>
+                  </td>
+                  <td>{data.successful_optimization ? 'Yes' : 'No'}</td>
+                  <td>{formatSeconds(data.candidate_median_seconds)}</td>
+                  <td>{data.max_abs_error == null ? '—' : data.max_abs_error.toExponential(2)}</td>
+                  <td><b>{data.successful_optimization ? formatSpeed(data.speedup) : 'Withheld'}</b></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   </>
 }
 
