@@ -769,9 +769,14 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
   return <>
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>VALIDATE / BENCHMARK LAB</div><h1>Performance benchmarks</h1><p>Speedup is shown only when verification passed. Samples are the recorded medians on CPU.</p></div>
+      <div className="heading-actions">
+        <button className="button button-primary" disabled={!lab.experiment || lab.busy} onClick={() => void lab.runScalingSweep([64, 128, 256, 512])}>
+          <Gauge size={15}/> {lab.busy ? 'Running sweep…' : 'Run scaling sweep (64 → 512)'}
+        </button>
+      </div>
     </div>
 
-    {!benchmark && <section className="panel"><p>No benchmark samples for the current run.</p></section>}
+    {!benchmark && !lab.scalingSweep && <section className="panel"><p>No benchmark samples for the current run. Run an experiment or trigger a scaling sweep (64 → 512).</p></section>}
 
     {benchmark && <>
       <div className="benchmark-metrics">
@@ -826,6 +831,79 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
         </section>
       </div>
     </>}
+
+    {lab.scalingSweep && (() => {
+      const points = lab.scalingSweep.points
+      const sweepMax = Math.max(
+        1e-12,
+        ...points.map(p => tab === 'Runtime'
+          ? Math.max(p.baseline_median_seconds ?? 0, p.candidate_median_seconds ?? 0)
+          : Math.max(p.baseline_peak_tracemalloc_bytes ?? 0, p.candidate_peak_tracemalloc_bytes ?? 0)),
+      )
+      return (
+        <section className="panel" style={{ marginTop: 18 }}>
+          <div className="panel-heading">
+            <div>
+              <div className="section-kicker">MULTI-SIZE SCALING SWEEP</div>
+              <h2>{tab === 'Runtime' ? 'Median runtime across matrix sizes (64 → 512)' : 'Peak tracemalloc memory across matrix sizes (64 → 512)'}</h2>
+            </div>
+            <div className="segmented">
+              {(['Runtime', 'Memory'] as const).map(t => (
+                <button key={t} className={tab === t ? 'selected' : ''} onClick={() => setTab(t)}>{t}</button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bench-legend"><span><i className="legend-gray"/>Baseline</span><span><i className="legend-blue"/>Candidate</span></div>
+          <div className="bar-chart" style={{ marginBottom: 18 }}>
+            {points.map(p => {
+              const bVal = tab === 'Runtime' ? (p.baseline_median_seconds ?? 0) : (p.baseline_peak_tracemalloc_bytes ?? 0)
+              const cVal = tab === 'Runtime' ? (p.candidate_median_seconds ?? 0) : (p.candidate_peak_tracemalloc_bytes ?? 0)
+              const bPct = Math.max(8, Math.round((bVal / sweepMax) * 100))
+              const cPct = Math.max(8, Math.round((cVal / sweepMax) * 100))
+              return (
+                <div className="bar-group" key={p.size}>
+                  <div className="bars">
+                    <i style={{ height: `${bPct}%` }} title={tab === 'Runtime' ? formatSeconds(bVal) : formatBytes(bVal)}/>
+                    <i style={{ height: `${cPct}%` }} title={tab === 'Runtime' ? formatSeconds(cVal) : formatBytes(cVal)}/>
+                  </div>
+                  <span>{p.size}×{p.size}</span>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>SIZE</th>
+                  <th>VERIFICATION</th>
+                  <th>MAX ABS ERROR</th>
+                  <th>BASELINE MEDIAN</th>
+                  <th>CANDIDATE MEDIAN</th>
+                  <th>CANDIDATE MEMORY</th>
+                  <th>SPEEDUP</th>
+                </tr>
+              </thead>
+              <tbody>
+                {points.map(p => (
+                  <tr key={p.size}>
+                    <td><b>{p.size}×{p.size}</b></td>
+                    <td><span className={`status ${p.verification_status === 'pass' ? 'status-pass' : 'status-fail'}`}>{p.verification_status.toUpperCase()}</span></td>
+                    <td>{p.max_abs_error == null ? '—' : p.max_abs_error.toExponential(2)}</td>
+                    <td>{formatSeconds(p.baseline_median_seconds)}</td>
+                    <td>{formatSeconds(p.candidate_median_seconds)}</td>
+                    <td>{formatBytes(p.candidate_peak_tracemalloc_bytes)}</td>
+                    <td><b>{p.verification_status === 'pass' ? formatSpeed(p.speedup) : 'Withheld'}</b></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )
+    })()}
   </>
 }
 

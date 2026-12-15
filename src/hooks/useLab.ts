@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type ActivityItem, type Analysis, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type Settings } from '../api/client'
+import { ApiError, api, type ActivityItem, type Analysis, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type ScalingSweepResponse, type Settings } from '../api/client'
 
 const TOKEN_KEY = 'operatorlab-token'
 const EXPERIMENT_KEY = 'operatorlab-experiment'
@@ -95,6 +95,7 @@ export function useLab(notify: (message: string) => void) {
   const [suggestion, setSuggestion] = useState<{ source_id: string; content: string } | null>(null)
   const [reviewState, setReviewState] = useState<{ source_id: string; decision: 'awaiting' | 'approved' | 'rejected'; reviewer: string | null }>({ source_id: '', decision: 'awaiting', reviewer: null })
   const [run, setRun] = useState<RunResults | null>(null)
+  const [scalingSweep, setScalingSweep] = useState<ScalingSweepResponse | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [health, setHealth] = useState<'checking' | 'ok' | 'offline'>('checking')
@@ -194,7 +195,7 @@ export function useLab(notify: (message: string) => void) {
   }
 
   return {
-    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, busy, error, health,
+    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, busy, error, health,
     demoLogin: () => guard(async () => {
       if (health === 'ok') {
         try {
@@ -229,6 +230,17 @@ export function useLab(notify: (message: string) => void) {
       const previous = history.find(item => item.experiment_id === experimentId && item.run_id)
       if (previous?.run_id) setRun(await api.runResults(token, previous.run_id))
       else setRun(null)
+      setScalingSweep(null)
+    }),
+    runScalingSweep: (sizes: number[] = [64, 128, 256, 512]) => guard(async () => {
+      if (!token || !experiment) return
+      if (token === DEMO_TOKEN) {
+        notify('Connect the live backend API to run a multi-size subprocess scaling sweep.')
+        return
+      }
+      const sweep = await api.runScalingSweep(token, experiment.id, sizes)
+      setScalingSweep(sweep)
+      notify(`Completed scaling sweep (${sizes.join(', ')})`)
     }),
     login: (email: string, password: string) => guard(async () => {
       const result = await api.login({ email, password })

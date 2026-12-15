@@ -13,7 +13,15 @@ from app.models import BenchmarkResult, Experiment, Run, SourceArtifact, User, V
 from app.models.base import utcnow
 from app.repositories.access import latest_source, operator_by_id, owned_experiment, owned_project, owned_run
 from app.repositories.activity import log_activity
-from app.schemas.run import BenchmarkResponse, RunResponse, RunResultsResponse, RunStatusResponse, VerificationResponse
+from app.schemas.run import (
+    BenchmarkResponse,
+    RunResponse,
+    RunResultsResponse,
+    RunStatusResponse,
+    ScalingSweepPoint,
+    ScalingSweepResponse,
+    VerificationResponse,
+)
 from app.services.identity import _sha256
 import inspect
 
@@ -380,3 +388,67 @@ def execute_sparse_or_refuse(experiment: Experiment) -> ExecutionOutcome:
         )
     except TimeBudgetExceeded as exc:
         raise AppError(408, "time_budget_exceeded", "A kernel sample exceeded the 30 second budget.") from exc
+
+
+def run_scaling_sweep(
+    db: Session,
+    user: User,
+    experiment_id: UUID,
+    sizes: list[int],
+) -> ScalingSweepResponse:
+    from app.engine.runner import run_operator
+
+    experiment = owned_experiment(db, user.id, experiment_id)
+    operator = operator_by_id(db, experiment.operator_id)
+    if not operator.executable:
+        raise AppError(422, "not_executable", "This operator is catalogued but has no executable kernel.")
+
+    baseline = latest_source(db, experiment.id, "baseline")
+    if baseline is None:
+        raise AppError(422, "source_required", "This experiment has no baseline source.")
+    candidate = latest_source(db, experiment.id, "suggestion") or baseline
+
+    clean_sizes = sorted({int(s) for s in sizes})
+    if any(s < 1 or s > 512 for s in clean_sizes):
+        raise AppError(422, "invalid_dimension", "Scaling sweep dimensions must be between 1 and 512.")
+
+    points: list[ScalingSweepPoint] = []
+    for n in clean_sizes:
+        report = run_operator(
+            operator.code,
+            rows=n,
+            cols=n,
+            inner=n,
+            density=float(experiment.density or 0.25),
+            seed=experiment.seed,
+            dtype=experiment.dtype,
+            atol=experiment.atol,
+            baseline_source=baseline.content,
+            candidate_source=candidate.content,
+            warmup=1,
+            samples=3,
+            include_suite=False,
+        )
+        headline = report.cases[0] if report.cases else None
+        verified = report.verification_status == "pass" and report.execution_status == "succeeded"
+        points.append(
+            ScalingSweepPoint(
+                size=n,
+                execution_status=report.execution_status,
+                verification_status=report.verification_status,
+                max_abs_error=report.max_absolute_error,
+                baseline_median_seconds=None if headline is None or headline.baseline is None else headline.baseline.median,
+                candidate_median_seconds=None if headline is None or headline.candidate is None else headline.candidate.median,
+                baseline_peak_tracemalloc_bytes=None if headline is None or headline.baseline_memory is None else headline.baseline_memory.peak_tracemalloc_bytes,
+                candidate_peak_tracemalloc_bytes=None if headline is None or headline.candidate_memory is None else headline.candidate_memory.peak_tracemalloc_bytes,
+                speedup=report.speedup if verified else None,
+                runtime_improvement_percent=report.runtime_improvement_percent if verified else None,
+            )
+        )
+
+    return ScalingSweepResponse(
+        experiment_id=experiment.id,
+        operator_code=operator.code,
+        atol=experiment.atol,
+        points=points,
+    )

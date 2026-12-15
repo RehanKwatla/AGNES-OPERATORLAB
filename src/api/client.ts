@@ -50,6 +50,24 @@ export type RunResults = {
   verification: { status: string; max_abs_error: number | null; max_rel_error: number | null; mean_abs_error: number | null; execution_status: string | null; atol: number; cases: Array<Record<string, unknown>> } | null
   benchmark: { baseline_median_seconds: number; candidate_median_seconds: number; baseline_sample_seconds: number[]; candidate_sample_seconds: number[]; speedup: number | null; runtime_improvement_percent: number | null; memory_reduction_percent: number | null; baseline_peak_rss_bytes: number | null; candidate_peak_rss_bytes: number | null; baseline_peak_tracemalloc_bytes: number; candidate_peak_tracemalloc_bytes: number } | null
 }
+export type ScalingSweepPoint = {
+  size: number
+  execution_status: string
+  verification_status: string
+  max_abs_error: number | null
+  baseline_median_seconds: number | null
+  candidate_median_seconds: number | null
+  baseline_peak_tracemalloc_bytes: number | null
+  candidate_peak_tracemalloc_bytes: number | null
+  speedup: number | null
+  runtime_improvement_percent: number | null
+}
+export type ScalingSweepResponse = {
+  experiment_id: string
+  operator_code: string
+  atol: number
+  points: ScalingSweepPoint[]
+}
 
 export const api = {
   health: () => request<{ status: string }>('/api/v1/health'),
@@ -69,6 +87,7 @@ export const api = {
   createRun: (token: string, experimentId: string) => request<{ id: string; status: string }>('/api/v1/runs', { method: 'POST', token, body: { experiment_id: experimentId } }),
   runStatus: (token: string, runId: string) => request<{ status: string }>(`/api/v1/runs/${runId}/status`, { token }),
   runResults: (token: string, runId: string) => request<RunResults>(`/api/v1/runs/${runId}/results`, { token }),
+  runScalingSweep: (token: string, experimentId: string, sizes: number[] = [64, 128, 256, 512]) => request<ScalingSweepResponse>(`/api/v1/experiments/${experimentId}/scaling-sweep`, { method: 'POST', token, body: { sizes } }),
   history: (token: string) => request<{ items: HistoryItem[] }>('/api/v1/history?limit=100', { token }),
   activity: (token: string) => request<{ items: ActivityItem[] }>('/api/v1/activity?limit=20', { token }),
   settings: (token: string) => request<Settings>('/api/v1/settings', { token }),

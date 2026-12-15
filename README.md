@@ -262,6 +262,7 @@ Base path: `/api/v1`. Authenticated routes require `Authorization: Bearer <token
 | `GET` | `/runs/{id}/status` | Yes | Poll run state (`queued`, `running`, `succeeded`, `failed`) |
 | `GET` | `/runs/{id}/results` | Yes | Fetch verification & benchmark (`speedup` is `null` if failed) |
 | `GET` | `/benchmarks/compare` | Yes | Side-by-side run comparison (`?left=&right=`) |
+| `POST` | `/experiments/{id}/scaling-sweep` | Yes | Run multi-size subprocess scaling sweep (`64 → 512`) |
 | `GET` | `/history` | Yes | Experiments with latest run summary |
 | `GET` | `/history.csv` | Yes | Formula-injection-safe CSV export |
 | `GET` | `/activity` | Yes | Activity feed for signed-in user |
