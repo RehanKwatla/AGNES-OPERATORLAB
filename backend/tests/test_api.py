@@ -152,3 +152,50 @@ def test_analysis_is_stored_for_a_later_read(database, monkeypatch):
     assert loaded.status_code == 200
     assert loaded.json()["summary"] == "Stored finding"
     assert loaded.json()["findings"][0]["measured"] is False
+
+
+def test_experiment_update_baseline_and_run_guards(database):
+    api = client()
+    health = api.get("/api/v1/health")
+    assert health.status_code == 200
+    assert "agnes_configured" in health.json()
+
+    token = register(api, "ada@example.com")["access_token"]
+    headers = auth_headers(token)
+    project_id = api.post("/api/v1/projects", headers=headers, json={"name": "Core"}).json()["id"]
+    operator_id = sparse_operator_id(api)
+    experiment_id = api.post(
+        "/api/v1/experiments",
+        headers=headers,
+        json={"project_id": project_id, "operator_id": operator_id, "name": "CSR v1", "rows": 4, "cols": 4, "inner_dim": 4, "density": 0.5},
+    ).json()["id"]
+
+    patched = api.patch(f"/api/v1/experiments/{experiment_id}", headers=headers, json={"name": "CSR v2", "rows": 8})
+    assert patched.status_code == 200
+    assert patched.json()["name"] == "CSR v2"
+    assert patched.json()["rows"] == 8
+
+    updated_src = api.put(
+        f"/api/v1/experiments/{experiment_id}/source",
+        headers=headers,
+        json={"filename": "custom_base.py", "content": "def sparse_gemm(A, B):\n    return A @ B\n", "origin": "editor"},
+    )
+    assert updated_src.status_code == 200
+    assert any(s["role"] == "baseline" and s["filename"] == "custom_base.py" for s in updated_src.json()["sources"])
+
+    cand = api.post(
+        f"/api/v1/experiments/{experiment_id}/candidate",
+        headers=headers,
+        json={"filename": "cand.py", "content": "def sparse_gemm(A, B):\n    return A @ B\n", "origin": "editor"},
+    )
+    cand_id = [s for s in cand.json()["sources"] if s["role"] == "suggestion"][-1]["id"]
+    rejected = api.post(f"/api/v1/sources/{cand_id}/review", headers=headers, json={"decision": "rejected", "note": "No"})
+    assert rejected.status_code == 200
+
+    blocked = api.post("/api/v1/runs", headers=headers, json={"experiment_id": experiment_id})
+    assert blocked.status_code == 409
+    assert blocked.json()["error"]["code"] == "suggestion_rejected"
+
+    runs_list = api.get(f"/api/v1/experiments/{experiment_id}/runs", headers=headers)
+    assert runs_list.status_code == 200
+    assert runs_list.json()["total"] == 0
