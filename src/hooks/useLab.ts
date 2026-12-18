@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type ActivityItem, type Analysis, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type Settings } from '../api/client'
+import { ApiError, api, type ActivityItem, type Analysis, type CompareRunsResult, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type Settings } from '../api/client'
 
 const TOKEN_KEY = 'operatorlab-token'
 const EXPERIMENT_KEY = 'operatorlab-experiment'
@@ -276,6 +276,41 @@ export function useLab(notify: (message: string) => void) {
       await refresh()
       notify('Project created')
     }),
+    updateProject: (projectId: string, body: { name?: string; description?: string; status?: 'active' | 'archived' }) => guard(async () => {
+      if (!token) return
+      if (token === DEMO_TOKEN) {
+        setProjects(prev => prev.map(p => (p.id === projectId ? { ...p, ...body } : p)))
+        notify('Project updated (demo)')
+        return
+      }
+      await api.updateProject(token, projectId, body)
+      await refresh()
+      notify('Project updated')
+    }),
+    deleteProject: (projectId: string) => guard(async () => {
+      if (!token) return
+      if (token === DEMO_TOKEN) {
+        setProjects(prev => prev.filter(p => p.id !== projectId))
+        if (experiment?.project_id === projectId) {
+          setExperiment(null)
+          setAnalysis(null)
+          setSuggestion(null)
+          setRun(null)
+        }
+        notify('Project deleted (demo)')
+        return
+      }
+      await api.deleteProject(token, projectId)
+      if (experiment?.project_id === projectId) {
+        sessionStorage.removeItem(EXPERIMENT_KEY)
+        setExperiment(null)
+        setAnalysis(null)
+        setSuggestion(null)
+        setRun(null)
+      }
+      await refresh()
+      notify('Project deleted')
+    }),
     createExperiment: (body: Record<string, unknown>) => guard(async () => {
       if (!token) return
       if (token === DEMO_TOKEN) {
@@ -310,6 +345,47 @@ export function useLab(notify: (message: string) => void) {
       setRun(null)
       await refresh()
       notify('Experiment saved')
+    }),
+    deleteExperiment: (experimentId: string) => guard(async () => {
+      if (!token) return
+      if (token === DEMO_TOKEN) {
+        setHistory(prev => prev.filter(h => h.experiment_id !== experimentId))
+        if (experiment?.id === experimentId) {
+          setExperiment(null)
+          setAnalysis(null)
+          setSuggestion(null)
+          setRun(null)
+        }
+        notify('Experiment deleted (demo)')
+        return
+      }
+      await api.deleteExperiment(token, experimentId)
+      if (experiment?.id === experimentId) {
+        sessionStorage.removeItem(EXPERIMENT_KEY)
+        setExperiment(null)
+        setAnalysis(null)
+        setSuggestion(null)
+        setRun(null)
+      }
+      await refresh()
+      notify('Experiment deleted')
+    }),
+    updateBaselineSource: (filename: string, content: string, origin: 'upload' | 'editor' = 'editor') => guard(async () => {
+      if (!token || !experiment) return
+      if (token === DEMO_TOKEN) {
+        setExperiment({
+          ...experiment,
+          sources: [
+            ...experiment.sources.filter(s => s.role !== 'baseline'),
+            { id: `src-base-${Date.now()}`, role: 'baseline', filename, content, origin, model_name: null, model_metadata: null },
+          ],
+        })
+        notify('Baseline source updated (demo)')
+        return
+      }
+      const updated = await api.updateBaselineSource(token, experiment.id, filename, content, origin)
+      setExperiment(updated)
+      notify('Baseline source updated')
     }),
     saveCandidate: (content: string) => guard(async () => {
       if (!token || !experiment) return
@@ -408,6 +484,62 @@ export function useLab(notify: (message: string) => void) {
       await refresh()
       notify(status === 'failed' ? 'Run failed' : 'Run finished')
     }),
+    rerun: (runId: string) => guard(async () => {
+      if (!token) return
+      if (token === DEMO_TOKEN) {
+        const demoRun = createDemoState().run
+        setRun(demoRun)
+        notify('Rerun finished (demo)')
+        return
+      }
+      const created = await api.rerun(token, runId)
+      let status = created.status
+      for (let attempt = 0; attempt < 90 && status !== 'succeeded' && status !== 'failed'; attempt += 1) {
+        await new Promise(resolve => window.setTimeout(resolve, 1000))
+        status = (await api.runStatus(token, created.id)).status
+      }
+      setRun(await api.runResults(token, created.id))
+      await refresh()
+      notify(status === 'failed' ? 'Rerun failed' : 'Rerun finished')
+    }),
+    cancelRun: (runId: string) => guard(async () => {
+      if (!token) return
+      if (token === DEMO_TOKEN) {
+        notify('Run cancelled (demo)')
+        return
+      }
+      await api.cancelRun(token, runId)
+      await refresh()
+      notify('Run cancelled')
+    }),
+    compareRuns: async (leftRunId: string, rightRunId: string): Promise<CompareRunsResult | null> => {
+      if (!token) return null
+      if (token === DEMO_TOKEN) {
+        const leftItem = history.find(h => h.run_id === leftRunId)
+        const rightItem = history.find(h => h.run_id === rightRunId)
+        return {
+          left: {
+            run_id: leftRunId,
+            execution_status: leftItem?.run_status ?? 'succeeded',
+            verification_status: leftItem?.verification_status ?? 'pass',
+            successful_optimization: leftItem?.verification_status === 'pass',
+            speedup: leftItem?.speedup ?? null,
+            candidate_median_seconds: 0.00038,
+            max_abs_error: 0,
+          },
+          right: {
+            run_id: rightRunId,
+            execution_status: rightItem?.run_status ?? 'succeeded',
+            verification_status: rightItem?.verification_status ?? 'pass',
+            successful_optimization: rightItem?.verification_status === 'pass',
+            speedup: rightItem?.speedup ?? null,
+            candidate_median_seconds: 0.00042,
+            max_abs_error: 0,
+          },
+        }
+      }
+      return api.compareRuns(token, leftRunId, rightRunId)
+    },
     saveSettings: (body: Partial<Settings>) => guard(async () => {
       if (!token) return
       if (token === DEMO_TOKEN) {

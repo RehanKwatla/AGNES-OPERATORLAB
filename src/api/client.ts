@@ -45,6 +45,9 @@ export type ActivityItem = { id: string; title: string; detail: string; created_
 export type Settings = { email: string; display_name: string; role: string; timezone: 'Asia/Kolkata' | 'UTC' | 'America/Los_Angeles'; default_language: string; default_objective: string; default_atol: number; require_verification: boolean; reduced_motion: boolean }
 export type Finding = { severity: string; title: string; evidence: string; action: string; measured: boolean }
 export type Analysis = { summary: string; findings: Finding[]; model: string; prompt_version: string; prompt_tokens: number | null; completion_tokens: number | null; duration_ms: number; retry_count: number }
+export type RunSummary = { id: string; experiment_id: string; status: string; error_code: string | null; error_message: string | null; started_at: string | null; finished_at: string | null; created_at: string }
+export type CompareRunSide = { run_id: string; execution_status: string; verification_status: string | null; successful_optimization: boolean; speedup: number | null; candidate_median_seconds: number | null; max_abs_error: number | null }
+export type CompareRunsResult = { left: CompareRunSide; right: CompareRunSide }
 export type RunResults = {
   run: { id: string; status: string; error_message: string | null; execution_environment: Record<string, unknown> | null }
   verification: { status: string; max_abs_error: number | null; max_rel_error: number | null; mean_abs_error: number | null; execution_status: string | null; atol: number; cases: Array<Record<string, unknown>> } | null
@@ -52,14 +55,20 @@ export type RunResults = {
 }
 
 export const api = {
-  health: () => request<{ status: string }>('/api/v1/health'),
+  health: () => request<{ status: string; agnes_configured?: boolean; rq_async?: boolean }>('/api/v1/health'),
   register: (body: { email: string; password: string; display_name: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/register', { method: 'POST', body }),
   login: (body: { email: string; password: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/login', { method: 'POST', body }),
   me: (token: string) => request<{ display_name: string; email: string; workspace_id: string }>('/api/v1/auth/me', { token }),
   operators: () => request<{ items: Operator[] }>('/api/v1/operators?limit=100'),
   projects: (token: string) => request<{ items: Project[] }>('/api/v1/projects?limit=100', { token }),
   createProject: (token: string, name: string, description: string) => request<Project>('/api/v1/projects', { method: 'POST', token, body: { name, description } }),
+  updateProject: (token: string, projectId: string, body: { name?: string; description?: string; status?: 'active' | 'archived' }) => request<Project>(`/api/v1/projects/${projectId}`, { method: 'PATCH', token, body }),
+  deleteProject: (token: string, projectId: string) => request<void>(`/api/v1/projects/${projectId}`, { method: 'DELETE', token }),
+  experiments: (token: string, projectId?: string) => request<{ items: Experiment[] }>(`/api/v1/experiments?limit=100${projectId ? `&project_id=${encodeURIComponent(projectId)}` : ''}`, { token }),
   createExperiment: (token: string, body: Record<string, unknown>) => request<Experiment>('/api/v1/experiments', { method: 'POST', token, body }),
+  updateExperiment: (token: string, experimentId: string, body: Record<string, unknown>) => request<Experiment>(`/api/v1/experiments/${experimentId}`, { method: 'PATCH', token, body }),
+  deleteExperiment: (token: string, experimentId: string) => request<void>(`/api/v1/experiments/${experimentId}`, { method: 'DELETE', token }),
+  updateBaselineSource: (token: string, experimentId: string, filename: string, content: string, origin: 'upload' | 'editor' = 'editor') => request<Experiment>(`/api/v1/experiments/${experimentId}/source`, { method: 'PUT', token, body: { filename, content, origin } }),
   saveCandidate: (token: string, experimentId: string, content: string) => request<Experiment>(`/api/v1/experiments/${experimentId}/candidate`, { method: 'POST', token, body: { filename: 'candidate.py', content, origin: 'editor' } }),
   experiment: (token: string, experimentId: string) => request<Experiment>(`/api/v1/experiments/${experimentId}`, { token }),
   analyze: (token: string, experimentId: string) => request<Analysis>(`/api/v1/experiments/${experimentId}/analysis`, { method: 'POST', token }),
@@ -67,14 +76,22 @@ export const api = {
   suggest: (token: string, experimentId: string) => request<{ source_id: string; content: string }>(`/api/v1/experiments/${experimentId}/suggestions`, { method: 'POST', token }),
   review: (token: string, sourceId: string, decision: 'approved' | 'rejected') => request<{ decision: string }>(`/api/v1/sources/${sourceId}/review`, { method: 'POST', token, body: { decision, note: '' } }),
   createRun: (token: string, experimentId: string) => request<{ id: string; status: string }>('/api/v1/runs', { method: 'POST', token, body: { experiment_id: experimentId } }),
+  experimentRuns: (token: string, experimentId: string) => request<{ items: RunSummary[] }>(`/api/v1/experiments/${experimentId}/runs?limit=20`, { token }),
+  rerun: (token: string, runId: string) => request<{ id: string; status: string }>(`/api/v1/runs/${runId}/rerun`, { method: 'POST', token }),
+  cancelRun: (token: string, runId: string) => request<RunSummary>(`/api/v1/runs/${runId}/cancel`, { method: 'POST', token }),
+  compareRuns: (token: string, leftRunId: string, rightRunId: string) => request<CompareRunsResult>(`/api/v1/benchmarks/compare?left=${encodeURIComponent(leftRunId)}&right=${encodeURIComponent(rightRunId)}`, { token }),
   runStatus: (token: string, runId: string) => request<{ status: string }>(`/api/v1/runs/${runId}/status`, { token }),
   runResults: (token: string, runId: string) => request<RunResults>(`/api/v1/runs/${runId}/results`, { token }),
   history: (token: string) => request<{ items: HistoryItem[] }>('/api/v1/history?limit=100', { token }),
   activity: (token: string) => request<{ items: ActivityItem[] }>('/api/v1/activity?limit=20', { token }),
   settings: (token: string) => request<Settings>('/api/v1/settings', { token }),
   saveSettings: (token: string, body: Partial<Settings>) => request<Settings>('/api/v1/settings', { method: 'PATCH', token, body }),
-  historyCsv: async (token: string) => {
-    const response = await fetch(`${base}/api/v1/history.csv`, { headers: { Authorization: `Bearer ${token}` } })
+  historyCsv: async (token: string, params?: { q?: string; status?: string }) => {
+    const query = new URLSearchParams()
+    if (params?.q) query.set('q', params.q)
+    if (params?.status) query.set('status', params.status)
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    const response = await fetch(`${base}/api/v1/history.csv${suffix}`, { headers: { Authorization: `Bearer ${token}` } })
     if (!response.ok) throw new ApiError(response.status, 'export_failed', 'History export failed.')
     return response.text()
   },
