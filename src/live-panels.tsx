@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Activity, ArrowDownRight, ArrowRight, CheckCircle2, Code2, Copy, Cpu,
-  FileCode2, Gauge, Layers3, Play, Plus, Search, ShieldCheck, Upload, Zap
+  Activity, Archive, ArrowDownRight, ArrowRight, CheckCircle2, Code2, Copy, Cpu,
+  FileCode2, Gauge, GitCompare, Layers3, Play, Plus, RotateCcw, Search, ShieldCheck, Trash2, Upload, Zap
 } from 'lucide-react'
+import type { CompareRunsResult } from './api/client'
 import type { useLab } from './hooks/useLab'
 
 type Lab = ReturnType<typeof useLab>
@@ -241,6 +242,24 @@ export function LiveProjects({ lab, go }: { lab: Lab; go: Go }) {
           <div className="project-card-meta">
             <div><span>EXPERIMENTS</span><b>{project.experiment_count}</b></div>
             <div><span>LAST RUN</span><b>{project.last_run_at ? new Date(project.last_run_at).toLocaleDateString() : 'Never'}</b></div>
+            <button
+              className="project-open"
+              title={project.status === 'archived' ? 'Restore project' : 'Archive project'}
+              aria-label={project.status === 'archived' ? `Restore ${project.name}` : `Archive ${project.name}`}
+              disabled={lab.busy}
+              onClick={() => void lab.updateProject(project.id, { status: project.status === 'archived' ? 'active' : 'archived' })}
+            >
+              <Archive size={14}/>
+            </button>
+            <button
+              className="project-open"
+              title="Delete project"
+              aria-label={`Delete ${project.name}`}
+              disabled={lab.busy}
+              onClick={() => void lab.deleteProject(project.id)}
+            >
+              <Trash2 size={14}/>
+            </button>
             <button className="project-open" aria-label={`Open ${project.name}`} onClick={() => go('Operator Workspace')}><ArrowRight size={16}/></button>
           </div>
         </article>
@@ -683,7 +702,16 @@ export function LiveVerification({ lab, go }: { lab: Lab; go: Go }) {
   return <>
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>VALIDATE / VERIFICATION CENTER</div><h1>Verification center</h1><p>Pass requires the numerical comparison against SciPy CSR. A finished process is not enough.</p></div>
-      {verification && <div className="heading-actions"><button className="button button-secondary" onClick={() => go('Benchmark Lab')}><Gauge size={15}/> View benchmarks</button></div>}
+      {verification && (
+        <div className="heading-actions">
+          {lab.run?.run.id && (
+            <button className="button button-secondary" disabled={lab.busy} onClick={() => { void lab.rerun(lab.run!.run.id); go('Execution Monitor') }}>
+              <RotateCcw size={15}/> Rerun
+            </button>
+          )}
+          <button className="button button-secondary" onClick={() => go('Benchmark Lab')}><Gauge size={15}/> View benchmarks</button>
+        </div>
+      )}
     </div>
 
     {!verification && <section className="panel"><p>No verification result for the current run.</p></section>}
@@ -801,6 +829,17 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
 export function LiveHistory({ lab, go }: { lab: Lab; go: Go }) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<'All' | 'pass' | 'fail'>('All')
+  const runs = useMemo(() => lab.history.filter((item): item is typeof item & { run_id: string } => Boolean(item.run_id)), [lab.history])
+  const [leftRunId, setLeftRunId] = useState('')
+  const [rightRunId, setRightRunId] = useState('')
+  const [comparison, setComparison] = useState<CompareRunsResult | null>(null)
+
+  useEffect(() => {
+    if (runs.length >= 2 && !leftRunId && !rightRunId) {
+      setLeftRunId(runs[0].run_id)
+      setRightRunId(runs[1].run_id)
+    }
+  }, [runs, leftRunId, rightRunId])
 
   const filtered = useMemo(() => lab.history.filter(item => {
     const q = search.toLowerCase()
@@ -832,7 +871,7 @@ export function LiveHistory({ lab, go }: { lab: Lab; go: Go }) {
     <section className="panel history-table">
       <div className="table-scroll">
         <table className="data-table">
-          <thead><tr><th>EXPERIMENT</th><th>PROJECT</th><th>OPERATOR</th><th>STATUS</th><th>VERIFICATION</th><th>SPEEDUP</th></tr></thead>
+          <thead><tr><th>EXPERIMENT</th><th>PROJECT</th><th>OPERATOR</th><th>STATUS</th><th>VERIFICATION</th><th>SPEEDUP</th><th>ACTIONS</th></tr></thead>
           <tbody>
             {filtered.map((item, idx) => (
               <tr key={item.experiment_id} onClick={() => { void lab.selectExperiment(item.experiment_id).then(() => go('Verification Center')) }} tabIndex={0}>
@@ -842,6 +881,18 @@ export function LiveHistory({ lab, go }: { lab: Lab; go: Go }) {
                 <td>{item.status}</td>
                 <td><span className={`status status-${statusTone(item.verification_status)}`}><i/>{item.verification_status ?? '—'}</span></td>
                 <td className="mono-value">{formatSpeed(item.speedup)}</td>
+                <td onClick={event => event.stopPropagation()}>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {item.run_id && (
+                      <button className="button button-secondary" style={{ height: 28, padding: '0 8px' }} disabled={lab.busy} title="Rerun" aria-label={`Rerun ${item.name}`} onClick={() => { void lab.rerun(item.run_id!); go('Execution Monitor') }}>
+                        <RotateCcw size={13}/>
+                      </button>
+                    )}
+                    <button className="button button-secondary" style={{ height: 28, padding: '0 8px' }} disabled={lab.busy} title="Delete experiment" aria-label={`Delete ${item.name}`} onClick={() => void lab.deleteExperiment(item.experiment_id)}>
+                      <Trash2 size={13}/>
+                    </button>
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -849,6 +900,60 @@ export function LiveHistory({ lab, go }: { lab: Lab; go: Go }) {
       </div>
       {filtered.length === 0 && <div className="empty-state"><Search size={20}/><b>No matching experiments</b><span>Try adjusting your search or verification filter.</span></div>}
     </section>
+
+    {runs.length >= 2 && (
+      <section className="panel" style={{ marginTop: 16 }}>
+        <div className="panel-heading">
+          <div><div className="section-kicker">BENCHMARK COMPARE</div><h2>Compare runs side by side</h2></div>
+          <button
+            className="button button-primary"
+            disabled={lab.busy || !leftRunId || !rightRunId}
+            onClick={() => void lab.compareRuns(leftRunId, rightRunId).then(setComparison)}
+          >
+            <GitCompare size={15}/> Compare
+          </button>
+        </div>
+        <div className="settings-form-grid" style={{ marginTop: 10 }}>
+          <div>
+            <label className="field-label" htmlFor="compare-left">Left run</label>
+            <select id="compare-left" className="form-select" value={leftRunId} onChange={event => setLeftRunId(event.target.value)}>
+              {runs.map(item => <option key={item.run_id} value={item.run_id}>{item.name} ({item.verification_status ?? item.run_status})</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="field-label" htmlFor="compare-right">Right run</label>
+            <select id="compare-right" className="form-select" value={rightRunId} onChange={event => setRightRunId(event.target.value)}>
+              {runs.map(item => <option key={item.run_id} value={item.run_id}>{item.name} ({item.verification_status ?? item.run_status})</option>)}
+            </select>
+          </div>
+        </div>
+        {comparison && (
+          <div className="table-scroll" style={{ marginTop: 12 }}>
+            <table className="data-table">
+              <thead><tr><th>SIDE</th><th>STATUS</th><th>VERIFICATION</th><th>SPEEDUP</th><th>CANDIDATE MEDIAN</th><th>MAX ABS ERROR</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td>Left</td>
+                  <td>{comparison.left.execution_status}</td>
+                  <td><span className={`status status-${statusTone(comparison.left.verification_status)}`}><i/>{comparison.left.verification_status ?? '—'}</span></td>
+                  <td className="mono-value">{formatSpeed(comparison.left.speedup)}</td>
+                  <td className="mono-value">{formatSeconds(comparison.left.candidate_median_seconds)}</td>
+                  <td className="mono-value">{comparison.left.max_abs_error ?? '—'}</td>
+                </tr>
+                <tr>
+                  <td>Right</td>
+                  <td>{comparison.right.execution_status}</td>
+                  <td><span className={`status status-${statusTone(comparison.right.verification_status)}`}><i/>{comparison.right.verification_status ?? '—'}</span></td>
+                  <td className="mono-value">{formatSpeed(comparison.right.speedup)}</td>
+                  <td className="mono-value">{formatSeconds(comparison.right.candidate_median_seconds)}</td>
+                  <td className="mono-value">{comparison.right.max_abs_error ?? '—'}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    )}
   </>
 }
 
