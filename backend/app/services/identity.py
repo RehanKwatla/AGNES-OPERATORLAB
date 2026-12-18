@@ -23,7 +23,7 @@ from app.repositories.access import (
 )
 from app.repositories.activity import log_activity
 from app.schemas.auth import MeResponse, RegisterRequest, TokenResponse, UserPublic
-from app.schemas.experiment import ExperimentCreate, ExperimentListItem, ExperimentResponse, SourceResponse
+from app.schemas.experiment import ExperimentCreate, ExperimentListItem, ExperimentResponse, ExperimentUpdate, SourceInput, SourceResponse
 from app.schemas.operator import OperatorResponse
 from app.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
 from app.schemas.settings import SettingsResponse, SettingsUpdate
@@ -384,6 +384,65 @@ def list_experiments(db: Session, user: User, *, query: str | None, status: str 
 
 def get_experiment(db: Session, user: User, experiment_id: UUID) -> ExperimentResponse:
     experiment = owned_experiment(db, user.id, experiment_id)
+    return _experiment_response(db, experiment)
+
+
+def update_experiment(db: Session, user: User, experiment_id: UUID, payload: ExperimentUpdate) -> ExperimentResponse:
+    experiment = owned_experiment(db, user.id, experiment_id)
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise AppError(422, "validation_error", "No fields to update.")
+    operator = operator_by_id(db, experiment.operator_id)
+    next_density = changes.get("density", experiment.density)
+    if operator.code == "sparse-gemm" and next_density is None:
+        raise AppError(422, "invalid_density", "Sparse GEMM requires a density between 0 and 1.")
+    for key, value in changes.items():
+        setattr(experiment, key, value)
+    experiment.updated_at = utcnow()
+    project = owned_project(db, user.id, experiment.project_id)
+    log_activity(
+        db,
+        user_id=user.id,
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        experiment_id=experiment.id,
+        kind="experiment_updated",
+        title="Experiment updated",
+        detail=experiment.name,
+    )
+    db.commit()
+    db.refresh(experiment)
+    return _experiment_response(db, experiment)
+
+
+def update_baseline_source(db: Session, user: User, experiment_id: UUID, payload: SourceInput) -> ExperimentResponse:
+    experiment = owned_experiment(db, user.id, experiment_id)
+    db.add(
+        SourceArtifact(
+            experiment_id=experiment.id,
+            role="baseline",
+            filename=payload.filename,
+            language=experiment.language,
+            content=payload.content,
+            content_sha256=_sha256(payload.content),
+            origin=payload.origin,
+            model_name=None,
+            model_metadata=None,
+        )
+    )
+    experiment.updated_at = utcnow()
+    project = owned_project(db, user.id, experiment.project_id)
+    log_activity(
+        db,
+        user_id=user.id,
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        experiment_id=experiment.id,
+        kind="baseline_updated",
+        title="Baseline source updated",
+        detail=f"{experiment.name} · {payload.filename}",
+    )
+    db.commit()
     return _experiment_response(db, experiment)
 
 

@@ -18,7 +18,7 @@ from app.schemas.auth import LoginRequest, MeResponse, RegisterRequest, TokenRes
 from app.schemas.common import Page
 from app.models import SourceArtifact
 from app.models.base import utcnow
-from app.schemas.experiment import ExperimentCreate, ExperimentListItem, ExperimentResponse, SourceInput
+from app.schemas.experiment import ExperimentCreate, ExperimentListItem, ExperimentResponse, ExperimentUpdate, SourceInput
 from app.services.identity import _sha256
 from app.schemas.history import ActivityItem, HistoryItem
 from app.schemas.operator import OperatorResponse
@@ -41,6 +41,8 @@ from app.services.identity import (
     login_user,
     read_settings,
     register_user,
+    update_baseline_source,
+    update_experiment,
     update_project,
     update_settings,
 )
@@ -164,6 +166,16 @@ def post_experiment(payload: ExperimentCreate, user: User = Depends(current_user
 @router.get("/experiments/{experiment_id}", response_model=ExperimentResponse)
 def experiment(experiment_id: UUID, user: User = Depends(current_user), db: Session = Depends(db_session)) -> ExperimentResponse:
     return get_experiment(db, user, experiment_id)
+
+
+@router.patch("/experiments/{experiment_id}", response_model=ExperimentResponse)
+def patch_experiment(experiment_id: UUID, payload: ExperimentUpdate, user: User = Depends(current_user), db: Session = Depends(db_session)) -> ExperimentResponse:
+    return update_experiment(db, user, experiment_id, payload)
+
+
+@router.put("/experiments/{experiment_id}/source", response_model=ExperimentResponse)
+def put_baseline_source(experiment_id: UUID, payload: SourceInput, user: User = Depends(current_user), db: Session = Depends(db_session)) -> ExperimentResponse:
+    return update_baseline_source(db, user, experiment_id, payload)
 
 
 @router.delete("/experiments/{experiment_id}", status_code=204)
@@ -292,8 +304,13 @@ def history(
 
 
 @router.get("/history.csv")
-def history_export(user: User = Depends(current_user), db: Session = Depends(db_session)) -> PlainTextResponse:
-    items, _total = list_history(db, user, query=None, status=None, limit=100, offset=0)
+def history_export(
+    q: str | None = None,
+    status: str | None = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+) -> PlainTextResponse:
+    items, _total = list_history(db, user, query=q, status=status, limit=500, offset=0)
     return PlainTextResponse(history_csv(items), media_type="text/csv")
 
 

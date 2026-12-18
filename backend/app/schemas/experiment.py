@@ -59,6 +59,29 @@ class ExperimentCreate(BaseModel):
         return cleaned
 
 
+class ExperimentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    objective: Objective | None = None
+    rows: int | None = Field(default=None, ge=1, le=512)
+    cols: int | None = Field(default=None, ge=1, le=512)
+    inner_dim: int | None = Field(default=None, ge=1, le=512)
+    density: float | None = Field(default=None, gt=0, le=1)
+    seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
+    atol: float | None = Field(default=None, gt=0, le=1)
+
+    @field_validator("name")
+    @classmethod
+    def strip_optional_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Must not be empty.")
+        return cleaned
+
+
 class SourceResponse(BaseModel):
     id: UUID
     role: str

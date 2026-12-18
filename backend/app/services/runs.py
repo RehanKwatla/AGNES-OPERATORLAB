@@ -50,6 +50,14 @@ def create_run(db: Session, user: User, experiment_id: UUID) -> RunResponse:
     )
     if active is not None:
         raise AppError(409, "run_in_progress", "A run is already queued or running for this experiment.")
+    suggestion = latest_source(db, experiment.id, "suggestion")
+    review = None if suggestion is None or not suggestion.model_metadata else suggestion.model_metadata.get("review")
+    if isinstance(review, dict) and review.get("decision") == "rejected":
+        raise AppError(
+            409,
+            "suggestion_rejected",
+            "The latest candidate suggestion was rejected. Save or generate a new candidate before running.",
+        )
     run = Run(
         experiment_id=experiment.id,
         requested_by_user_id=user.id,
