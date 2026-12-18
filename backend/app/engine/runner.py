@@ -228,6 +228,12 @@ def _run_case(
         baseline_stats = summarize(baseline_worker.samples, baseline_worker.warmup)
     if candidate is not None:
         candidate_stats = summarize(candidate_worker.samples, candidate_worker.warmup)
+    output_preview = None
+    if candidate is not None and candidate.ndim == 2:
+        output_preview = [
+            [float(value) if np.isfinite(value) else None for value in row]
+            for row in candidate[:8, :8]
+        ]
     baseline_median = None if baseline_stats is None else baseline_stats.median
     candidate_median = None if candidate_stats is None else candidate_stats.median
     exit_code = candidate_worker.returncode
@@ -251,6 +257,7 @@ def _run_case(
         candidate_memory=None if candidate is None else _memory(candidate_worker),
         baseline_output=None if baseline is None else _output_meta(baseline_worker),
         candidate_output=None if candidate is None else _output_meta(candidate_worker),
+        candidate_output_preview=output_preview,
         speedup=speedup(baseline_median, candidate_median) if publish_case else None,
         runtime_improvement_percent=runtime_improvement_percent(baseline_median, candidate_median) if publish_case else None,
         input_sha256=input_sha256,

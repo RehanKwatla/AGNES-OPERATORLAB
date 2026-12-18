@@ -23,7 +23,7 @@ from app.services.identity import _sha256
 from app.schemas.history import ActivityItem, HistoryItem
 from app.schemas.operator import OperatorResponse
 from app.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
-from app.schemas.run import RunCreate, RunResponse, RunResultsResponse, RunStatusResponse
+from app.schemas.run import RunCreate, RunResponse, RunResultsResponse, RunStatusResponse, ScalingSweepRequest, ScalingSweepResponse
 from app.schemas.settings import SettingsResponse, SettingsUpdate
 from app.services.history import compare_runs, history_csv, list_activity, list_history
 from app.services.identity import (
@@ -46,7 +46,7 @@ from app.services.identity import (
     update_project,
     update_settings,
 )
-from app.services.runs import cancel_run, create_run, get_run, get_run_results, get_run_status, list_experiment_runs
+from app.services.runs import cancel_run, create_run, get_run, get_run_results, get_run_status, list_experiment_runs, run_scaling_sweep
 from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter(prefix="/api/v1")
@@ -310,6 +310,16 @@ def benchmarks_compare(
     db: Session = Depends(db_session),
 ) -> dict:
     return compare_runs(db, user, left, right)
+
+
+@router.post("/experiments/{experiment_id}/scaling-sweep", response_model=ScalingSweepResponse)
+def experiment_scaling_sweep(
+    experiment_id: UUID,
+    payload: ScalingSweepRequest,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+) -> ScalingSweepResponse:
+    return run_scaling_sweep(db, user, experiment_id, payload.sizes)
 
 
 @router.get("/history", response_model=Page[HistoryItem])

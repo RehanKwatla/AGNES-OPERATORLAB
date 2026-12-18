@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity, Archive, ArrowDownRight, ArrowRight, CheckCircle2, Code2, Copy, Cpu,
-  FileCode2, Gauge, GitCompare, Layers3, Play, Plus, RotateCcw, Search, ShieldCheck, Trash2, Upload, Zap
+  FileCode2, Gauge, Layers3, Play, Plus, RotateCcw, Search, ShieldCheck, Trash2, Upload, Zap
 } from 'lucide-react'
-import type { CompareRunsResult } from './api/client'
 import type { useLab } from './hooks/useLab'
 
 type Lab = ReturnType<typeof useLab>
@@ -406,7 +405,12 @@ export function LiveWorkspace({
         <div className="toolbar" style={{ marginTop: 12 }}>
           <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => lab.saveCandidate(candidate)}>Save candidate</button>
           <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.analyze(); go('AI Analysis') }}>Analyze with Agnes</button>
-          <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.startRun(); go('Execution Monitor') }}><Play size={15}/> Run &amp; verify</button>
+          <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={async () => {
+            const saved = await lab.saveCandidate(candidate)
+            if (!saved) return
+            go('Execution Monitor')
+            await lab.startRun()
+          }}><Play size={15}/> {lab.busy ? 'Saving / running…' : 'Run &amp; verify'}</button>
         </div>
       </div>
 
@@ -470,12 +474,13 @@ export function LiveAnalysis({ lab, go }: { lab: Lab; go: Go }) {
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>AGNES / AI ANALYSIS</div><h1>Kernel analysis</h1><p>Findings come from the server-side Agnes call. Every observation is an AI hypothesis until measured by the sandbox.</p></div>
       <div className="heading-actions">
-        <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => lab.suggest()}>Generate suggestion</button>
-        <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => lab.analyze()}><Zap size={15}/> Request analysis</button>
+        <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.suggest() }}>{lab.busy ? 'Generating…' : 'Generate suggestion'}</button>
+        <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.analyze() }}><Zap size={15}/> {lab.busy ? 'Analyzing…' : 'Request analysis'}</button>
       </div>
     </div>
 
-    {!lab.analysis && <section className="panel"><p>{lab.experiment ? 'No analysis stored for this session yet.' : 'Save an experiment before requesting analysis.'}</p>{lab.error && <p role="alert">{lab.error}</p>}</section>}
+    {lab.error && <section className="panel" role="alert" style={{ marginBottom: 14 }}><p>{lab.error}</p></section>}
+    {!lab.analysis && <section className="panel"><p>{lab.experiment ? 'No analysis stored for this session yet.' : 'Save an experiment before requesting analysis.'}</p></section>}
 
     {lab.analysis && <>
       {/* A. Analysis overview */}
@@ -592,6 +597,8 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
       </div>
     </div>
 
+    {lab.error && <section className="panel" role="alert" style={{ marginBottom: 14 }}><p>{lab.error}</p></section>}
+
     {/* D & E. Human approval callout & status */}
     <div className="review-callout">
       <div className="review-check"><CheckCircle2 size={15}/></div>
@@ -669,7 +676,7 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / EXECUTION MONITOR</div><h1>Run monitor</h1><p>{lab.busy ? 'Waiting for the sandboxed worker.' : 'The status below is the stored run from the API.'}</p></div>
       <div className="heading-actions">
         {verificationStatus && <button className="button button-secondary" onClick={() => go('Verification Center')}><ShieldCheck size={15}/> View verification</button>}
-        <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => lab.startRun()}><Play size={15}/> Run</button>
+        <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.startRun() }}><Play size={15}/> {lab.busy ? 'Running…' : 'Run'}</button>
       </div>
     </div>
 
@@ -692,6 +699,7 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
       <p style={{ marginTop: 8 }}>Run status: <b>{status ?? (lab.busy ? 'running' : 'not started')}</b></p>
       <p>Verification: <b>{verificationStatus ?? 'not run'}</b></p>
       {lab.run?.run.error_message && <p role="alert">{lab.run.run.error_message}</p>}
+      {lab.error && <p role="alert">{lab.error}</p>}
     </section>
   </>
 }
@@ -699,6 +707,12 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
 export function LiveVerification({ lab, go }: { lab: Lab; go: Go }) {
   const verification = lab.run?.verification
   const passed = verification?.status === 'pass'
+  const outputCase = verification?.cases.find(item => item.name === 'Configured input' && Array.isArray(item.candidate_output_preview))
+    ?? verification?.cases.find(item => Array.isArray(item.candidate_output_preview))
+  const outputPreview = Array.isArray(outputCase?.candidate_output_preview)
+    ? outputCase.candidate_output_preview as Array<Array<number | null>>
+    : []
+  const outputMeta = outputCase?.candidate_output as { shape?: number[]; dtype?: string; nbytes?: number } | undefined
   return <>
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>VALIDATE / VERIFICATION CENTER</div><h1>Verification center</h1><p>Pass requires the numerical comparison against SciPy CSR. A finished process is not enough.</p></div>
@@ -727,6 +741,22 @@ export function LiveVerification({ lab, go }: { lab: Lab; go: Go }) {
         <div className="verify-tolerance"><span>TOLERANCE</span><b>≤ {verification.atol}</b></div>
       </div>
 
+      {outputPreview.length > 0 && <section className="panel" style={{ marginTop: 14 }}>
+        <div className="panel-heading">
+          <div><div className="section-kicker">CANDIDATE OUTPUT</div><h2>{String(outputCase?.name ?? 'Configured input')}</h2></div>
+          <span className="small-label">{outputMeta?.shape?.join(' × ') ?? 'matrix'} · {outputMeta?.dtype ?? 'numeric'} · {outputMeta?.nbytes ?? '—'} bytes</span>
+        </div>
+        <p>First 8 × 8 values returned by the executed candidate.</p>
+        <div className="table-scroll" style={{ marginTop: 10 }}>
+          <table className="data-table" style={{ width: 'auto', minWidth: 0 }}>
+            <tbody>{outputPreview.map((row, rowIndex) => <tr key={rowIndex}>
+              <th scope="row">{rowIndex}</th>
+              {row.map((value, colIndex) => <td className="mono-value" key={colIndex}>{value == null ? '—' : Number(value.toPrecision(6))}</td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </section>}
+
       <section className="panel table-panel verification-table">
         <div className="panel-heading"><div><div className="section-kicker">TEST MATRIX</div><h2>Numerical test cases</h2></div></div>
         <div className="table-scroll">
@@ -754,6 +784,11 @@ export function LiveVerification({ lab, go }: { lab: Lab; go: Go }) {
 
 export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
   const [tab, setTab] = useState<'Runtime' | 'Memory'>('Runtime')
+  const runChoices = useMemo(() => lab.history.filter(item => Boolean(item.run_id)), [lab.history])
+  const [leftRunId, setLeftRunId] = useState('')
+  const [rightRunId, setRightRunId] = useState('')
+  const activeLeft = leftRunId || runChoices[0]?.run_id || ''
+  const activeRight = rightRunId || runChoices[1]?.run_id || runChoices[0]?.run_id || ''
   const benchmark = lab.run?.benchmark
   const verified = lab.run?.verification?.status === 'pass'
 
@@ -766,9 +801,14 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
   return <>
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>VALIDATE / BENCHMARK LAB</div><h1>Performance benchmarks</h1><p>Speedup is shown only when verification passed. Samples are the recorded medians on CPU.</p></div>
+      <div className="heading-actions">
+        <button className="button button-primary" disabled={!lab.experiment || lab.busy} onClick={() => void lab.runScalingSweep([64, 128, 256, 512])}>
+          <Gauge size={15}/> {lab.busy ? 'Running sweep…' : 'Run scaling sweep (64 → 512)'}
+        </button>
+      </div>
     </div>
 
-    {!benchmark && <section className="panel"><p>No benchmark samples for the current run.</p></section>}
+    {!benchmark && !lab.scalingSweep && <section className="panel"><p>No benchmark samples for the current run. Run an experiment or trigger a scaling sweep (64 → 512).</p></section>}
 
     {benchmark && <>
       <div className="benchmark-metrics">
@@ -823,23 +863,166 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
         </section>
       </div>
     </>}
+
+    {lab.scalingSweep && (() => {
+      const points = lab.scalingSweep.points
+      const sweepMax = Math.max(
+        1e-12,
+        ...points.map(p => tab === 'Runtime'
+          ? Math.max(p.baseline_median_seconds ?? 0, p.candidate_median_seconds ?? 0)
+          : Math.max(p.baseline_peak_tracemalloc_bytes ?? 0, p.candidate_peak_tracemalloc_bytes ?? 0)),
+      )
+      return (
+        <section className="panel" style={{ marginTop: 18 }}>
+          <div className="panel-heading">
+            <div>
+              <div className="section-kicker">MULTI-SIZE SCALING SWEEP</div>
+              <h2>{tab === 'Runtime' ? 'Median runtime across matrix sizes (64 → 512)' : 'Peak tracemalloc memory across matrix sizes (64 → 512)'}</h2>
+            </div>
+            <div className="segmented">
+              {(['Runtime', 'Memory'] as const).map(t => (
+                <button key={t} className={tab === t ? 'selected' : ''} onClick={() => setTab(t)}>{t}</button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bench-legend"><span><i className="legend-gray"/>Baseline</span><span><i className="legend-blue"/>Candidate</span></div>
+          <div className="bar-chart" style={{ marginBottom: 18 }}>
+            {points.map(p => {
+              const bVal = tab === 'Runtime' ? (p.baseline_median_seconds ?? 0) : (p.baseline_peak_tracemalloc_bytes ?? 0)
+              const cVal = tab === 'Runtime' ? (p.candidate_median_seconds ?? 0) : (p.candidate_peak_tracemalloc_bytes ?? 0)
+              const bPct = Math.max(8, Math.round((bVal / sweepMax) * 100))
+              const cPct = Math.max(8, Math.round((cVal / sweepMax) * 100))
+              return (
+                <div className="bar-group" key={p.size}>
+                  <div className="bars">
+                    <i style={{ height: `${bPct}%` }} title={tab === 'Runtime' ? formatSeconds(bVal) : formatBytes(bVal)}/>
+                    <i style={{ height: `${cPct}%` }} title={tab === 'Runtime' ? formatSeconds(cVal) : formatBytes(cVal)}/>
+                  </div>
+                  <span>{p.size}×{p.size}</span>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>SIZE</th>
+                  <th>VERIFICATION</th>
+                  <th>MAX ABS ERROR</th>
+                  <th>BASELINE MEDIAN</th>
+                  <th>CANDIDATE MEDIAN</th>
+                  <th>CANDIDATE MEMORY</th>
+                  <th>SPEEDUP</th>
+                </tr>
+              </thead>
+              <tbody>
+                {points.map(p => (
+                  <tr key={p.size}>
+                    <td><b>{p.size}×{p.size}</b></td>
+                    <td><span className={`status ${p.verification_status === 'pass' ? 'status-pass' : 'status-fail'}`}>{p.verification_status.toUpperCase()}</span></td>
+                    <td>{p.max_abs_error == null ? '—' : p.max_abs_error.toExponential(2)}</td>
+                    <td>{formatSeconds(p.baseline_median_seconds)}</td>
+                    <td>{formatSeconds(p.candidate_median_seconds)}</td>
+                    <td>{formatBytes(p.candidate_peak_tracemalloc_bytes)}</td>
+                    <td><b>{p.verification_status === 'pass' ? formatSpeed(p.speedup) : 'Withheld'}</b></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )
+    })()}
+
+    <section className="panel" style={{ marginTop: 18 }}>
+      <div className="panel-heading">
+        <div>
+          <div className="section-kicker">SIDE-BY-SIDE COMPARISON</div>
+          <h2>Compare any two recorded runs</h2>
+        </div>
+        <button
+          className="button button-secondary"
+          disabled={!activeLeft || !activeRight || lab.busy}
+          onClick={() => void lab.compareRuns(activeLeft, activeRight)}
+        >
+          Compare runs
+        </button>
+      </div>
+
+      {runChoices.length === 0 ? (
+        <p>No completed runs available in history yet.</p>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 14 }}>
+          <label className="field">
+            <span>LEFT RUN (BASELINE / A)</span>
+            <select value={activeLeft} onChange={e => setLeftRunId(e.target.value)}>
+              {runChoices.map(item => (
+                <option key={`l-${item.run_id}`} value={item.run_id || ''}>
+                  {item.name} · {item.verification_status ?? item.run_status ?? 'recorded'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>RIGHT RUN (CANDIDATE / B)</span>
+            <select value={activeRight} onChange={e => setRightRunId(e.target.value)}>
+              {runChoices.map(item => (
+                <option key={`r-${item.run_id}`} value={item.run_id || ''}>
+                  {item.name} · {item.verification_status ?? item.run_status ?? 'recorded'}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+
+      {lab.comparison && (
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>SIDE</th>
+                <th>RUN ID</th>
+                <th>VERIFICATION</th>
+                <th>OPTIMIZATION VALID</th>
+                <th>CANDIDATE MEDIAN</th>
+                <th>MAX ABS ERROR</th>
+                <th>SPEEDUP</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                { label: 'Left (A)', data: lab.comparison.left },
+                { label: 'Right (B)', data: lab.comparison.right },
+              ].map(({ label, data }) => (
+                <tr key={label}>
+                  <td><b>{label}</b></td>
+                  <td><code>{data.run_id.slice(0, 8)}</code></td>
+                  <td>
+                    <span className={`status ${data.verification_status === 'pass' ? 'status-pass' : 'status-fail'}`}>
+                      {(data.verification_status || data.execution_status).toUpperCase()}
+                    </span>
+                  </td>
+                  <td>{data.successful_optimization ? 'Yes' : 'No'}</td>
+                  <td>{formatSeconds(data.candidate_median_seconds)}</td>
+                  <td>{data.max_abs_error == null ? '—' : data.max_abs_error.toExponential(2)}</td>
+                  <td><b>{data.successful_optimization ? formatSpeed(data.speedup) : 'Withheld'}</b></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   </>
 }
 
 export function LiveHistory({ lab, go }: { lab: Lab; go: Go }) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<'All' | 'pass' | 'fail'>('All')
-  const runs = useMemo(() => lab.history.filter((item): item is typeof item & { run_id: string } => Boolean(item.run_id)), [lab.history])
-  const [leftRunId, setLeftRunId] = useState('')
-  const [rightRunId, setRightRunId] = useState('')
-  const [comparison, setComparison] = useState<CompareRunsResult | null>(null)
-
-  useEffect(() => {
-    if (runs.length >= 2 && !leftRunId && !rightRunId) {
-      setLeftRunId(runs[0].run_id)
-      setRightRunId(runs[1].run_id)
-    }
-  }, [runs, leftRunId, rightRunId])
 
   const filtered = useMemo(() => lab.history.filter(item => {
     const q = search.toLowerCase()
@@ -900,60 +1083,6 @@ export function LiveHistory({ lab, go }: { lab: Lab; go: Go }) {
       </div>
       {filtered.length === 0 && <div className="empty-state"><Search size={20}/><b>No matching experiments</b><span>Try adjusting your search or verification filter.</span></div>}
     </section>
-
-    {runs.length >= 2 && (
-      <section className="panel" style={{ marginTop: 16 }}>
-        <div className="panel-heading">
-          <div><div className="section-kicker">BENCHMARK COMPARE</div><h2>Compare runs side by side</h2></div>
-          <button
-            className="button button-primary"
-            disabled={lab.busy || !leftRunId || !rightRunId}
-            onClick={() => void lab.compareRuns(leftRunId, rightRunId).then(setComparison)}
-          >
-            <GitCompare size={15}/> Compare
-          </button>
-        </div>
-        <div className="settings-form-grid" style={{ marginTop: 10 }}>
-          <div>
-            <label className="field-label" htmlFor="compare-left">Left run</label>
-            <select id="compare-left" className="form-select" value={leftRunId} onChange={event => setLeftRunId(event.target.value)}>
-              {runs.map(item => <option key={item.run_id} value={item.run_id}>{item.name} ({item.verification_status ?? item.run_status})</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="field-label" htmlFor="compare-right">Right run</label>
-            <select id="compare-right" className="form-select" value={rightRunId} onChange={event => setRightRunId(event.target.value)}>
-              {runs.map(item => <option key={item.run_id} value={item.run_id}>{item.name} ({item.verification_status ?? item.run_status})</option>)}
-            </select>
-          </div>
-        </div>
-        {comparison && (
-          <div className="table-scroll" style={{ marginTop: 12 }}>
-            <table className="data-table">
-              <thead><tr><th>SIDE</th><th>STATUS</th><th>VERIFICATION</th><th>SPEEDUP</th><th>CANDIDATE MEDIAN</th><th>MAX ABS ERROR</th></tr></thead>
-              <tbody>
-                <tr>
-                  <td>Left</td>
-                  <td>{comparison.left.execution_status}</td>
-                  <td><span className={`status status-${statusTone(comparison.left.verification_status)}`}><i/>{comparison.left.verification_status ?? '—'}</span></td>
-                  <td className="mono-value">{formatSpeed(comparison.left.speedup)}</td>
-                  <td className="mono-value">{formatSeconds(comparison.left.candidate_median_seconds)}</td>
-                  <td className="mono-value">{comparison.left.max_abs_error ?? '—'}</td>
-                </tr>
-                <tr>
-                  <td>Right</td>
-                  <td>{comparison.right.execution_status}</td>
-                  <td><span className={`status status-${statusTone(comparison.right.verification_status)}`}><i/>{comparison.right.verification_status ?? '—'}</span></td>
-                  <td className="mono-value">{formatSpeed(comparison.right.speedup)}</td>
-                  <td className="mono-value">{formatSeconds(comparison.right.candidate_median_seconds)}</td>
-                  <td className="mono-value">{comparison.right.max_abs_error ?? '—'}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-    )}
   </>
 }
 

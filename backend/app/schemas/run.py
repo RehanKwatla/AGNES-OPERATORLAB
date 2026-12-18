@@ -1,13 +1,39 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class RunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     experiment_id: UUID
+
+
+class ScalingSweepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sizes: list[int] = Field(default=[64, 128, 256, 512], min_length=1, max_length=6)
+
+
+class ScalingSweepPoint(BaseModel):
+    size: int
+    execution_status: str
+    verification_status: str
+    max_abs_error: float | None
+    baseline_median_seconds: float | None
+    candidate_median_seconds: float | None
+    baseline_peak_tracemalloc_bytes: int | None
+    candidate_peak_tracemalloc_bytes: int | None
+    speedup: float | None
+    runtime_improvement_percent: float | None
+
+
+class ScalingSweepResponse(BaseModel):
+    experiment_id: UUID
+    operator_code: str
+    atol: float
+    points: list[ScalingSweepPoint]
 
 
 class RunResponse(BaseModel):

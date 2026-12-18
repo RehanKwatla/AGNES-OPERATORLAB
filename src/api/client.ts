@@ -46,12 +46,41 @@ export type Settings = { email: string; display_name: string; role: string; time
 export type Finding = { severity: string; title: string; evidence: string; action: string; measured: boolean }
 export type Analysis = { summary: string; findings: Finding[]; model: string; prompt_version: string; prompt_tokens: number | null; completion_tokens: number | null; duration_ms: number; retry_count: number }
 export type RunSummary = { id: string; experiment_id: string; status: string; error_code: string | null; error_message: string | null; started_at: string | null; finished_at: string | null; created_at: string }
-export type CompareRunSide = { run_id: string; execution_status: string; verification_status: string | null; successful_optimization: boolean; speedup: number | null; candidate_median_seconds: number | null; max_abs_error: number | null }
-export type CompareRunsResult = { left: CompareRunSide; right: CompareRunSide }
 export type RunResults = {
   run: { id: string; status: string; error_message: string | null; execution_environment: Record<string, unknown> | null }
   verification: { status: string; max_abs_error: number | null; max_rel_error: number | null; mean_abs_error: number | null; execution_status: string | null; atol: number; cases: Array<Record<string, unknown>> } | null
   benchmark: { baseline_median_seconds: number; candidate_median_seconds: number; baseline_sample_seconds: number[]; candidate_sample_seconds: number[]; speedup: number | null; runtime_improvement_percent: number | null; memory_reduction_percent: number | null; baseline_peak_rss_bytes: number | null; candidate_peak_rss_bytes: number | null; baseline_peak_tracemalloc_bytes: number; candidate_peak_tracemalloc_bytes: number } | null
+}
+export type ScalingSweepPoint = {
+  size: number
+  execution_status: string
+  verification_status: string
+  max_abs_error: number | null
+  baseline_median_seconds: number | null
+  candidate_median_seconds: number | null
+  baseline_peak_tracemalloc_bytes: number | null
+  candidate_peak_tracemalloc_bytes: number | null
+  speedup: number | null
+  runtime_improvement_percent: number | null
+}
+export type ScalingSweepResponse = {
+  experiment_id: string
+  operator_code: string
+  atol: number
+  points: ScalingSweepPoint[]
+}
+export type CompareRunSide = {
+  run_id: string
+  execution_status: string
+  verification_status: string | null
+  successful_optimization: boolean
+  speedup: number | null
+  candidate_median_seconds: number | null
+  max_abs_error: number | null
+}
+export type CompareRunsResponse = {
+  left: CompareRunSide
+  right: CompareRunSide
 }
 
 export const api = {
@@ -79,9 +108,10 @@ export const api = {
   experimentRuns: (token: string, experimentId: string) => request<{ items: RunSummary[] }>(`/api/v1/experiments/${experimentId}/runs?limit=20`, { token }),
   rerun: (token: string, runId: string) => request<{ id: string; status: string }>(`/api/v1/runs/${runId}/rerun`, { method: 'POST', token }),
   cancelRun: (token: string, runId: string) => request<RunSummary>(`/api/v1/runs/${runId}/cancel`, { method: 'POST', token }),
-  compareRuns: (token: string, leftRunId: string, rightRunId: string) => request<CompareRunsResult>(`/api/v1/benchmarks/compare?left=${encodeURIComponent(leftRunId)}&right=${encodeURIComponent(rightRunId)}`, { token }),
   runStatus: (token: string, runId: string) => request<{ status: string }>(`/api/v1/runs/${runId}/status`, { token }),
   runResults: (token: string, runId: string) => request<RunResults>(`/api/v1/runs/${runId}/results`, { token }),
+  runScalingSweep: (token: string, experimentId: string, sizes: number[] = [64, 128, 256, 512]) => request<ScalingSweepResponse>(`/api/v1/experiments/${experimentId}/scaling-sweep`, { method: 'POST', token, body: { sizes } }),
+  compareRuns: (token: string, leftRunId: string, rightRunId: string) => request<CompareRunsResponse>(`/api/v1/benchmarks/compare?left=${encodeURIComponent(leftRunId)}&right=${encodeURIComponent(rightRunId)}`, { token }),
   history: (token: string) => request<{ items: HistoryItem[] }>('/api/v1/history?limit=100', { token }),
   activity: (token: string) => request<{ items: ActivityItem[] }>('/api/v1/activity?limit=20', { token }),
   settings: (token: string) => request<Settings>('/api/v1/settings', { token }),

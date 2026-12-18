@@ -32,6 +32,13 @@ services:
         value: "false"
       - key: RQ_QUEUE_NAME
         value: operatorlab
+      # This public demo account is isolated from private user accounts. Its
+      # password is already part of the demo sign-in flow in the frontend.
+      - key: SEED_USER_PASSWORD
+        value: operatorlab-local-demo
+      # Set this in the Render dashboard; never commit provider credentials.
+      - key: AGNES_API_KEY
+        sync: false
 
   - type: keyvalue
     name: agnes-operatorlab-redis

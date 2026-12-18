@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type ActivityItem, type Analysis, type CompareRunsResult, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type Settings } from '../api/client'
+import { ApiError, api, type ActivityItem, type Analysis, type CompareRunsResponse, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type ScalingSweepResponse, type Settings } from '../api/client'
 
 const TOKEN_KEY = 'operatorlab-token'
 const EXPERIMENT_KEY = 'operatorlab-experiment'
@@ -32,8 +32,8 @@ function createDemoState() {
     name: 'Linear Algebra Core',
     description: 'Demo project for Sparse GEMM verification and benchmarking.',
     status: 'active',
-    experiment_count: 1,
-    last_run_at: new Date().toISOString(),
+    experiment_count: 0,
+    last_run_at: null,
   }
   const experiment: Experiment = {
     id: 'demo-exp-1',
@@ -41,7 +41,7 @@ function createDemoState() {
     operator_id: 'op-sparse-gemm',
     operator_name: 'Sparse GEMM',
     name: 'Sparse CSR multiply (8×8)',
-    status: 'completed',
+    status: 'draft',
     rows: 8,
     cols: 8,
     inner_dim: 8,
@@ -66,51 +66,8 @@ function createDemoState() {
     duration_ms: 420,
     retry_count: 0,
   }
-  const run: RunResults = {
-    run: { id: 'demo-run-1', status: 'succeeded', error_message: null, execution_environment: { mode: 'demo-preview' } },
-    verification: {
-      status: 'pass',
-      max_abs_error: 0,
-      max_rel_error: 0,
-      mean_abs_error: 0,
-      execution_status: 'succeeded',
-      atol: 1e-6,
-      cases: [
-        { name: 'Seed 11 CSR 8×8', verification_status: 'pass', max_absolute_error: 0, max_relative_error: 0 },
-        { name: 'Identity CSR 8×8', verification_status: 'pass', max_absolute_error: 0, max_relative_error: 0 },
-      ],
-    },
-    benchmark: {
-      baseline_median_seconds: 0.00042,
-      candidate_median_seconds: 0.00038,
-      baseline_sample_seconds: [0.00044, 0.00042, 0.00041],
-      candidate_sample_seconds: [0.00039, 0.00038, 0.00037],
-      speedup: 1.105,
-      runtime_improvement_percent: 9.52,
-      memory_reduction_percent: 0,
-      baseline_peak_rss_bytes: 48 * 1024 * 1024,
-      candidate_peak_rss_bytes: 48 * 1024 * 1024,
-      baseline_peak_tracemalloc_bytes: 16384,
-      candidate_peak_tracemalloc_bytes: 16384,
-    },
-  }
-  const history: HistoryItem[] = [
-    {
-      experiment_id: experiment.id,
-      name: experiment.name,
-      project_name: project.name,
-      operator_name: 'Sparse GEMM',
-      status: 'completed',
-      run_id: 'demo-run-1',
-      run_status: 'succeeded',
-      verification_status: 'pass',
-      speedup: 1.105,
-      updated_at: new Date().toISOString(),
-    },
-  ]
-  const activity: ActivityItem[] = [
-    { id: 'act-1', title: 'Demo verification passed', detail: 'Sparse CSR multiply (8×8) · max abs error 0', created_at: new Date().toISOString() },
-  ]
+  const history: HistoryItem[] = []
+  const activity: ActivityItem[] = []
   const settings: Settings = {
     email: 'rehan.khan@atlas-research.dev',
     display_name: 'Rehan Khan (Demo)',
@@ -122,7 +79,7 @@ function createDemoState() {
     require_verification: true,
     reduced_motion: false,
   }
-  return { project, experiment, analysis, run, history, activity, settings }
+  return { project, experiment, analysis, history, activity, settings }
 }
 
 export function useLab(notify: (message: string) => void) {
@@ -138,6 +95,8 @@ export function useLab(notify: (message: string) => void) {
   const [suggestion, setSuggestion] = useState<{ source_id: string; content: string } | null>(null)
   const [reviewState, setReviewState] = useState<{ source_id: string; decision: 'awaiting' | 'approved' | 'rejected'; reviewer: string | null }>({ source_id: '', decision: 'awaiting', reviewer: null })
   const [run, setRun] = useState<RunResults | null>(null)
+  const [scalingSweep, setScalingSweep] = useState<ScalingSweepResponse | null>(null)
+  const [comparison, setComparison] = useState<CompareRunsResponse | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [health, setHealth] = useState<'checking' | 'ok' | 'offline'>('checking')
@@ -155,7 +114,7 @@ export function useLab(notify: (message: string) => void) {
       setExperiment(prev => prev ?? demo.experiment)
       setAnalysis(prev => prev ?? demo.analysis)
       setSuggestion(prev => prev ?? { source_id: 'src-sug-1', content: DEMO_SUGGESTION })
-      setRun(prev => prev ?? demo.run)
+        setRun(null)
       return
     }
     const [projectPage, historyPage, activityPage, settingsRow, me] = await Promise.all([
@@ -193,7 +152,25 @@ export function useLab(notify: (message: string) => void) {
 
   useEffect(() => {
     if (!token) return
-    refresh().catch(cause => setError(cause instanceof Error ? cause.message : 'Could not load the workspace.'))
+    refresh().catch(cause => {
+      if (cause instanceof ApiError && cause.status === 401) {
+        sessionStorage.removeItem(TOKEN_KEY)
+        sessionStorage.removeItem(EXPERIMENT_KEY)
+        setToken(null)
+        setProjects([])
+        setHistory([])
+        setActivity([])
+        setSettings(null)
+        setExperiment(null)
+        setAnalysis(null)
+        setSuggestion(null)
+        setReviewState({ source_id: '', decision: 'awaiting', reviewer: null })
+        setRun(null)
+        setError('Your session expired. Sign in again to continue.')
+        return
+      }
+      setError(cause instanceof Error ? cause.message : 'Could not load the workspace.')
+    })
   }, [token, refresh])
 
   const remember = (accessToken: string, name: string) => {
@@ -202,22 +179,24 @@ export function useLab(notify: (message: string) => void) {
     setDisplayName(name)
   }
 
-  const guard = async (work: () => Promise<void>) => {
+  const guard = async (work: () => Promise<void>): Promise<boolean> => {
     setBusy(true)
     setError('')
     try {
       await work()
+      return true
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'Request failed.'
       setError(message)
       notify(message)
+      return false
     } finally {
       setBusy(false)
     }
   }
 
   return {
-    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, busy, error, health,
+    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health,
     demoLogin: () => guard(async () => {
       if (health === 'ok') {
         try {
@@ -252,6 +231,27 @@ export function useLab(notify: (message: string) => void) {
       const previous = history.find(item => item.experiment_id === experimentId && item.run_id)
       if (previous?.run_id) setRun(await api.runResults(token, previous.run_id))
       else setRun(null)
+      setScalingSweep(null)
+    }),
+    runScalingSweep: (sizes: number[] = [64, 128, 256, 512]) => guard(async () => {
+      if (!token || !experiment) return
+      if (token === DEMO_TOKEN) {
+        notify('Connect the live backend API to run a multi-size subprocess scaling sweep.')
+        return
+      }
+      const sweep = await api.runScalingSweep(token, experiment.id, sizes)
+      setScalingSweep(sweep)
+      notify(`Completed scaling sweep (${sizes.join(', ')})`)
+    }),
+    compareRuns: (leftRunId: string, rightRunId: string) => guard(async () => {
+      if (!token) return
+      if (token === DEMO_TOKEN) {
+        notify('Connect the live backend API to compare persisted runs.')
+        return
+      }
+      const res = await api.compareRuns(token, leftRunId, rightRunId)
+      setComparison(res)
+      notify('Loaded side-by-side run comparison')
     }),
     login: (email: string, password: string) => guard(async () => {
       const result = await api.login({ email, password })
@@ -263,7 +263,7 @@ export function useLab(notify: (message: string) => void) {
       remember(result.access_token, result.user.display_name)
       notify('Account created')
     }),
-    logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); setToken(null); setProjects([]); setHistory([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setRun(null) },
+    logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); setToken(null); setProjects([]); setHistory([]); setActivity([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setReviewState({ source_id: '', decision: 'awaiting', reviewer: null }); setRun(null) },
     createProject: (name: string, description: string) => guard(async () => {
       if (!token) return
       if (token === DEMO_TOKEN) {
@@ -440,39 +440,7 @@ export function useLab(notify: (message: string) => void) {
         if (op && !op.executable) {
           throw new ApiError(422, 'operator_not_executable', `${op.name} is catalog-only. Only Sparse GEMM is executable.`)
         }
-        const latestSource = [...experiment.sources].reverse().find(s => s.role === 'suggestion' || s.role === 'baseline')?.content ?? ''
-        const fails = latestSource.includes('* 0') || latestSource.includes('zeros')
-        const demoRun = createDemoState().run
-        const nextRun: RunResults = fails
-          ? {
-              ...demoRun,
-              verification: {
-                status: 'fail',
-                max_abs_error: 1.42,
-                max_rel_error: 1.0,
-                mean_abs_error: 0.35,
-                execution_status: 'succeeded',
-                atol: experiment.atol,
-                cases: [{ name: `Seed ${experiment.seed} CSR`, verification_status: 'fail', max_absolute_error: 1.42, max_relative_error: 1.0 }],
-              },
-              benchmark: demoRun.benchmark ? { ...demoRun.benchmark, speedup: null, runtime_improvement_percent: null } : null,
-            }
-          : demoRun
-        setRun(nextRun)
-        setHistory(prev => [{
-          experiment_id: experiment.id,
-          name: experiment.name,
-          project_name: projects.find(p => p.id === experiment.project_id)?.name ?? 'Linear Algebra Core',
-          operator_name: experiment.operator_name,
-          status: 'completed',
-          run_id: `demo-run-${Date.now()}`,
-          run_status: 'succeeded',
-          verification_status: fails ? 'fail' : 'pass',
-          speedup: fails ? null : 1.105,
-          updated_at: new Date().toISOString(),
-        }, ...prev.filter(item => item.experiment_id !== experiment.id)])
-        notify(fails ? 'Verification failed (demo)' : 'Run finished (demo)')
-        return
+        throw new Error('This local demo session cannot execute Python source. Sign in to the backend demo account to run the candidate in the sandbox.')
       }
       const created = await api.createRun(token, experiment.id)
       let status = created.status
@@ -487,9 +455,7 @@ export function useLab(notify: (message: string) => void) {
     rerun: (runId: string) => guard(async () => {
       if (!token) return
       if (token === DEMO_TOKEN) {
-        const demoRun = createDemoState().run
-        setRun(demoRun)
-        notify('Rerun finished (demo)')
+        notify('Connect the live backend API to rerun persisted runs.')
         return
       }
       const created = await api.rerun(token, runId)
@@ -512,34 +478,6 @@ export function useLab(notify: (message: string) => void) {
       await refresh()
       notify('Run cancelled')
     }),
-    compareRuns: async (leftRunId: string, rightRunId: string): Promise<CompareRunsResult | null> => {
-      if (!token) return null
-      if (token === DEMO_TOKEN) {
-        const leftItem = history.find(h => h.run_id === leftRunId)
-        const rightItem = history.find(h => h.run_id === rightRunId)
-        return {
-          left: {
-            run_id: leftRunId,
-            execution_status: leftItem?.run_status ?? 'succeeded',
-            verification_status: leftItem?.verification_status ?? 'pass',
-            successful_optimization: leftItem?.verification_status === 'pass',
-            speedup: leftItem?.speedup ?? null,
-            candidate_median_seconds: 0.00038,
-            max_abs_error: 0,
-          },
-          right: {
-            run_id: rightRunId,
-            execution_status: rightItem?.run_status ?? 'succeeded',
-            verification_status: rightItem?.verification_status ?? 'pass',
-            successful_optimization: rightItem?.verification_status === 'pass',
-            speedup: rightItem?.speedup ?? null,
-            candidate_median_seconds: 0.00042,
-            max_abs_error: 0,
-          },
-        }
-      }
-      return api.compareRuns(token, leftRunId, rightRunId)
-    },
     saveSettings: (body: Partial<Settings>) => guard(async () => {
       if (!token) return
       if (token === DEMO_TOKEN) {
