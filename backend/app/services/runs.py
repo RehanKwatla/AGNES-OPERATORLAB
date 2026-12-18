@@ -2,7 +2,7 @@ import platform
 from uuid import UUID
 
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -124,6 +124,44 @@ def create_run(db: Session, user: User, experiment_id: UUID) -> RunResponse:
 
 def get_run(db: Session, user: User, run_id: UUID) -> RunResponse:
     return run_response(owned_run(db, user.id, run_id))
+
+
+def list_experiment_runs(
+    db: Session,
+    user: User,
+    experiment_id: UUID,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[list[RunResponse], int]:
+    experiment = owned_experiment(db, user.id, experiment_id)
+    statement = select(Run).where(Run.experiment_id == experiment.id)
+    total = db.scalar(select(func.count()).select_from(statement.order_by(None).subquery())) or 0
+    rows = db.scalars(statement.order_by(Run.created_at.desc()).limit(limit).offset(offset)).all()
+    return [run_response(row) for row in rows], int(total)
+
+
+def cancel_run(db: Session, user: User, run_id: UUID) -> RunResponse:
+    run = owned_run(db, user.id, run_id)
+    if run.status not in {"queued", "running"}:
+        raise AppError(409, "run_not_cancellable", f"Cannot cancel a run with status '{run.status}'.")
+    experiment = owned_experiment(db, user.id, run.experiment_id)
+    project = owned_project(db, user.id, experiment.project_id)
+    fail_run(db, run, experiment, "cancelled", "Run cancelled by user.")
+    log_activity(
+        db,
+        user_id=user.id,
+        workspace_id=project.workspace_id,
+        project_id=project.id,
+        experiment_id=experiment.id,
+        run_id=run.id,
+        kind="run_cancelled",
+        title="Run cancelled",
+        detail=experiment.name,
+    )
+    db.commit()
+    db.refresh(run)
+    return run_response(run)
 
 
 def get_run_status(db: Session, user: User, run_id: UUID) -> RunStatusResponse:

@@ -46,7 +46,7 @@ from app.services.identity import (
     update_project,
     update_settings,
 )
-from app.services.runs import create_run, get_run, get_run_results, get_run_status
+from app.services.runs import cancel_run, create_run, get_run, get_run_results, get_run_status, list_experiment_runs
 from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter(prefix="/api/v1")
@@ -67,13 +67,18 @@ def _page(items, total: int, limit: int, offset: int):
 @router.get("/health")
 def health(db: Session = Depends(db_session)) -> dict:
     db.execute(text("SELECT 1"))
+    settings = get_settings()
     try:
         from redis import Redis
 
-        Redis.from_url(get_settings().redis_url).ping()
+        Redis.from_url(settings.redis_url).ping()
     except Exception as exc:
         raise AppError(503, "unavailable", "Database or Redis is unavailable.") from exc
-    return {"status": "ok"}
+    return {
+        "status": "ok",
+        "agnes_configured": bool(settings.agnes_api_key.strip()),
+        "rq_async": settings.rq_async,
+    }
 
 
 @router.post("/auth/register", response_model=TokenResponse, status_code=201)
@@ -254,6 +259,18 @@ def review(source_id: UUID, payload: ReviewRequest, user: User = Depends(current
     return review_source(db, user, source_id, payload.decision, payload.note)
 
 
+@router.get("/experiments/{experiment_id}/runs", response_model=Page[RunResponse])
+def experiment_runs(
+    experiment_id: UUID,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+) -> Page[RunResponse]:
+    items, total = list_experiment_runs(db, user, experiment_id, limit=limit, offset=offset)
+    return _page(items, total, limit, offset)
+
+
 @router.post("/runs", response_model=RunResponse, status_code=201)
 def post_run(payload: RunCreate, user: User = Depends(current_user), db: Session = Depends(db_session)) -> RunResponse:
     return create_run(db, user, payload.experiment_id)
@@ -263,6 +280,11 @@ def post_run(payload: RunCreate, user: User = Depends(current_user), db: Session
 def rerun(run_id: UUID, user: User = Depends(current_user), db: Session = Depends(db_session)) -> RunResponse:
     previous = get_run(db, user, run_id)
     return create_run(db, user, previous.experiment_id)
+
+
+@router.post("/runs/{run_id}/cancel", response_model=RunResponse)
+def post_cancel_run(run_id: UUID, user: User = Depends(current_user), db: Session = Depends(db_session)) -> RunResponse:
+    return cancel_run(db, user, run_id)
 
 
 @router.get("/runs/{run_id}", response_model=RunResponse)
