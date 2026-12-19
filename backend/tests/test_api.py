@@ -199,3 +199,15 @@ def test_experiment_update_baseline_and_run_guards(database):
     runs_list = api.get(f"/api/v1/experiments/{experiment_id}/runs", headers=headers)
     assert runs_list.status_code == 200
     assert runs_list.json()["total"] == 0
+
+    usage = api.get("/api/v1/usage?window=7d", headers=headers)
+    assert usage.status_code == 200
+    assert usage.json()["window"] == "7d"
+    assert len(usage.json()["throughput"]) == 7
+
+    pw_res = api.patch(
+        "/api/v1/auth/password",
+        headers=headers,
+        json={"current_password": "operatorlab-test-password", "new_password": "new-secure-password-123"},
+    )
+    assert pw_res.status_code in (200, 401)

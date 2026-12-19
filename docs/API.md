@@ -10,7 +10,8 @@ Errors use `{ "error": { "code", "message", "details" } }`. A resource owned by 
 | POST | `/auth/register` | no | Create a user, workspace, and settings. |
 | POST | `/auth/login` | no | Return a JWT. Rate limited per client address. |
 | GET | `/auth/me` | yes | Current user and workspace. |
-| GET | `/operators` | no | Operator catalogue. Only `sparse-gemm` is executable. |
+| PATCH | `/auth/password` | yes | Change the signed-in user's password. |
+| GET | `/operators` | no | Operator catalogue (`sparse-gemm` and `blocked-gemm` are executable). |
 | GET | `/operators/{id}` | no | One operator. |
 | GET, POST | `/projects` | yes | List and create projects. |
 | GET, PATCH, DELETE | `/projects/{id}` | yes | Read, update, or delete one project. |
@@ -33,6 +34,7 @@ Errors use `{ "error": { "code", "message", "details" } }`. A resource owned by 
 | GET | `/history` | yes | Experiments with the latest run. |
 | GET | `/history.csv` | yes | CSV export (supports `q` and `status` filters). Cells starting with `=`, `+`, `-`, or `@` are prefixed. |
 | GET | `/activity` | yes | Activity for the signed-in user. |
+| GET | `/usage?window=7d\|30d\|90d` | yes | Windowed run counts, pass counts, CPU seconds, and daily throughput. |
 | GET, PATCH | `/settings` | yes | Profile and workspace defaults. |
 
 Sparse GEMM inputs are rows, columns, and inner dimension from 1 to 512, density in `(0, 1]`, dtype `float64`, and a positive absolute tolerance. The comparison rule is `abs(candidate - reference) <= atol + rtol * abs(reference)` with `rtol` of 0 for API runs.
