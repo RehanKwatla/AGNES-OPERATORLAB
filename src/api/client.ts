@@ -46,6 +46,7 @@ export type Settings = { email: string; display_name: string; role: string; time
 export type Finding = { severity: string; title: string; evidence: string; action: string; measured: boolean }
 export type Analysis = { summary: string; findings: Finding[]; model: string; prompt_version: string; prompt_tokens: number | null; completion_tokens: number | null; duration_ms: number; retry_count: number }
 export type RunSummary = { id: string; experiment_id: string; status: string; error_code: string | null; error_message: string | null; started_at: string | null; finished_at: string | null; created_at: string }
+export type UsageSummary = { window: string; total_runs: number; succeeded_runs: number; failed_runs: number; verified_passes: number; cpu_seconds: number; throughput: Array<{ date: string; runs: number }> }
 export type RunResults = {
   run: { id: string; status: string; error_message: string | null; execution_environment: Record<string, unknown> | null }
   verification: { status: string; max_abs_error: number | null; max_rel_error: number | null; mean_abs_error: number | null; execution_status: string | null; atol: number; cases: Array<Record<string, unknown>> } | null
@@ -88,6 +89,7 @@ export const api = {
   register: (body: { email: string; password: string; display_name: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/register', { method: 'POST', body }),
   login: (body: { email: string; password: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/login', { method: 'POST', body }),
   me: (token: string) => request<{ display_name: string; email: string; workspace_id: string }>('/api/v1/auth/me', { token }),
+  changePassword: (token: string, current_password: string, new_password: string) => request<{ status: string }>('/api/v1/auth/password', { method: 'PATCH', token, body: { current_password, new_password } }),
   operators: () => request<{ items: Operator[] }>('/api/v1/operators?limit=100'),
   projects: (token: string) => request<{ items: Project[] }>('/api/v1/projects?limit=100', { token }),
   createProject: (token: string, name: string, description: string) => request<Project>('/api/v1/projects', { method: 'POST', token, body: { name, description } }),
@@ -113,6 +115,7 @@ export const api = {
   runScalingSweep: (token: string, experimentId: string, sizes: number[] = [64, 128, 256, 512]) => request<ScalingSweepResponse>(`/api/v1/experiments/${experimentId}/scaling-sweep`, { method: 'POST', token, body: { sizes } }),
   compareRuns: (token: string, leftRunId: string, rightRunId: string) => request<CompareRunsResponse>(`/api/v1/benchmarks/compare?left=${encodeURIComponent(leftRunId)}&right=${encodeURIComponent(rightRunId)}`, { token }),
   history: (token: string) => request<{ items: HistoryItem[] }>('/api/v1/history?limit=100', { token }),
+  usage: (token: string, window: '7d' | '30d' | '90d' = '7d') => request<UsageSummary>(`/api/v1/usage?window=${window}`, { token }),
   activity: (token: string) => request<{ items: ActivityItem[] }>('/api/v1/activity?limit=20', { token }),
   settings: (token: string) => request<Settings>('/api/v1/settings', { token }),
   saveSettings: (token: string, body: Partial<Settings>) => request<Settings>('/api/v1/settings', { method: 'PATCH', token, body }),

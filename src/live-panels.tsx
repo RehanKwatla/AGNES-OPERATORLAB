@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity, Archive, ArrowDownRight, ArrowRight, CheckCircle2, Code2, Copy, Cpu,
-  FileCode2, Gauge, Layers3, Play, Plus, RotateCcw, Search, ShieldCheck, Trash2, Upload, Zap
+  Edit3, FileCode2, Gauge, Layers3, Play, Plus, RotateCcw, Search, ShieldCheck, Trash2, Upload, XCircle, Zap
 } from 'lucide-react'
 import type { useLab } from './hooks/useLab'
 
@@ -47,8 +47,14 @@ export function LiveDashboard({ lab, go }: { lab: Lab; go: Go }) {
     <section className="dash-hero">
       <div className="dash-hero-inner">
         <div className="dash-hero-top">
-          <div className="dash-eyebrow"><i className="live-dot"/> WORKSPACE OVERVIEW <span className="dash-sep">/</span> {lab.health === 'ok' ? 'API CONNECTED' : 'LOCAL SESSION'}</div>
-          <span className="dash-chip">{lab.experiment ? lab.experiment.name.toUpperCase() : 'NO ACTIVE EXPERIMENT'}</span>
+          <div className="dash-eyebrow">
+            <i className="live-dot"/> WORKSPACE OVERVIEW <span className="dash-sep">/</span> {lab.health === 'ok' ? 'API CONNECTED' : 'LOCAL SESSION'}
+            {lab.agnesConfigured !== null && <><span className="dash-sep">/</span> {lab.agnesConfigured ? 'AGNES READY' : 'AGNES KEY UNSET'}</>}
+          </div>
+          <span className="dash-chip">
+            {lab.experiment ? lab.experiment.name.toUpperCase() : 'NO ACTIVE EXPERIMENT'}
+            {lab.usage ? ` · ${lab.usage.cpu_seconds.toFixed(3)}s CPU (7D)` : ''}
+          </span>
         </div>
         <div className="dash-hero-main">
           <div className="dash-hero-copy">
@@ -182,6 +188,9 @@ export function LiveProjects({ lab, go }: { lab: Lab; go: Go }) {
   const [description, setDescription] = useState('')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<'All' | 'active' | 'archived'>('All')
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editDesc, setEditDesc] = useState('')
 
   const shown = useMemo(() => lab.projects.filter(project => {
     const matchesSearch = project.name.toLowerCase().includes(search.toLowerCase()) || project.description.toLowerCase().includes(search.toLowerCase())
@@ -235,12 +244,34 @@ export function LiveProjects({ lab, go }: { lab: Lab; go: Go }) {
             <span className={`status status-${project.status === 'archived' ? 'warn' : 'good'}`}><i/>{project.status}</span>
           </div>
           <div className="project-card-main">
-            <h3>{project.name}</h3>
-            <p>{project.description || 'No description provided.'}</p>
+            {editingId === project.id ? (
+              <div style={{ display: 'grid', gap: 6 }}>
+                <input className="text-field" value={editName} onChange={event => setEditName(event.target.value)} aria-label="Edit project name"/>
+                <input className="text-field" value={editDesc} onChange={event => setEditDesc(event.target.value)} aria-label="Edit project description" placeholder="Description"/>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button className="button button-primary" style={{ height: 28, padding: '0 10px' }} disabled={lab.busy || !editName.trim()} onClick={() => void lab.updateProject(project.id, { name: editName.trim(), description: editDesc.trim() }).then(() => setEditingId(null))}>Save</button>
+                  <button className="button button-secondary" style={{ height: 28, padding: '0 10px' }} onClick={() => setEditingId(null)}>Cancel</button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <h3>{project.name}</h3>
+                <p>{project.description || 'No description provided.'}</p>
+              </>
+            )}
           </div>
           <div className="project-card-meta">
             <div><span>EXPERIMENTS</span><b>{project.experiment_count}</b></div>
             <div><span>LAST RUN</span><b>{project.last_run_at ? new Date(project.last_run_at).toLocaleDateString() : 'Never'}</b></div>
+            <button
+              className="project-open"
+              title="Rename project"
+              aria-label={`Rename ${project.name}`}
+              disabled={lab.busy}
+              onClick={() => { setEditingId(project.id); setEditName(project.name); setEditDesc(project.description) }}
+            >
+              <Edit3 size={14}/>
+            </button>
             <button
               className="project-open"
               title={project.status === 'archived' ? 'Restore project' : 'Archive project'}
@@ -402,8 +433,9 @@ export function LiveWorkspace({
           </div>
         </div>
 
-        <div className="toolbar" style={{ marginTop: 12 }}>
+        <div className="toolbar" style={{ marginTop: 12, flexWrap: 'wrap' }}>
           <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => lab.saveCandidate(candidate)}>Save candidate</button>
+          <button className="button button-secondary" disabled={lab.busy || !lab.experiment || !candidate.trim()} onClick={() => lab.updateBaselineSource('baseline.py', candidate, 'editor')}>Update baseline</button>
           <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.analyze(); go('AI Analysis') }}>Analyze with Agnes</button>
           <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={async () => {
             const saved = await lab.saveCandidate(candidate)
@@ -458,6 +490,11 @@ export function LiveWorkspace({
           <button className="button button-primary analyze-full" disabled={lab.busy || !projectId || !operatorId} onClick={() => lab.createExperiment({ project_id: projectId, operator_id: operatorId, name, rows, cols, inner_dim: inner, density, seed, atol })}>
             <Plus size={15}/> Save experiment
           </button>
+          {lab.experiment && (
+            <button className="button button-secondary analyze-full" style={{ marginTop: 8 }} disabled={lab.busy} onClick={() => lab.updateExperiment({ name, rows, cols, inner_dim: inner, density, seed, atol })}>
+              Update active experiment
+            </button>
+          )}
         </section>
       </aside>
     </div>
@@ -676,6 +713,9 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / EXECUTION MONITOR</div><h1>Run monitor</h1><p>{lab.busy ? 'Waiting for the sandboxed worker.' : 'The status below is the stored run from the API.'}</p></div>
       <div className="heading-actions">
         {verificationStatus && <button className="button button-secondary" onClick={() => go('Verification Center')}><ShieldCheck size={15}/> View verification</button>}
+        {lab.run?.run.id && (status === 'queued' || status === 'running') && (
+          <button className="button button-secondary" disabled={lab.busy} onClick={() => void lab.cancelRun(lab.run!.run.id)}><XCircle size={15}/> Cancel run</button>
+        )}
         <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.startRun() }}><Play size={15}/> {lab.busy ? 'Running…' : 'Run'}</button>
       </div>
     </div>
@@ -701,6 +741,33 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
       {lab.run?.run.error_message && <p role="alert">{lab.run.run.error_message}</p>}
       {lab.error && <p role="alert">{lab.error}</p>}
     </section>
+
+    {lab.experimentRuns.length > 0 && (
+      <section className="panel" style={{ marginTop: 14 }}>
+        <div className="panel-heading"><div><div className="section-kicker">RUN TIMELINE</div><h2>Runs for active experiment</h2></div></div>
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead><tr><th>RUN ID</th><th>STATUS</th><th>CREATED</th><th>ACTION</th></tr></thead>
+            <tbody>
+              {lab.experimentRuns.map(item => (
+                <tr key={item.id}>
+                  <td className="mono-value">{item.id.slice(0, 8)}</td>
+                  <td><span className={`status status-${statusTone(item.status)}`}><i/>{item.status}</span></td>
+                  <td>{new Date(item.created_at).toLocaleString()}</td>
+                  <td>
+                    {(item.status === 'queued' || item.status === 'running') ? (
+                      <button className="button button-secondary" style={{ height: 26, padding: '0 8px' }} disabled={lab.busy} onClick={() => void lab.cancelRun(item.id)}>Cancel</button>
+                    ) : (
+                      <button className="button button-secondary" style={{ height: 26, padding: '0 8px' }} disabled={lab.busy} onClick={() => void lab.rerun(item.id)}>Rerun</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    )}
   </>
 }
 
@@ -1034,7 +1101,7 @@ export function LiveHistory({ lab, go }: { lab: Lab; go: Go }) {
   return <>
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>VALIDATE / RUN ARCHIVE</div><h1>Experiment history</h1><p>Click any experiment row to load its verification and benchmark results.</p></div>
-      <div className="heading-actions"><button className="button button-secondary" onClick={() => lab.exportHistory()}><ArrowDownRight size={15}/> Export history</button></div>
+      <div className="heading-actions"><button className="button button-secondary" onClick={() => lab.exportHistory({ q: search.trim() || undefined, status: filter === 'All' ? undefined : filter })}><ArrowDownRight size={15}/> Export history</button></div>
     </div>
 
     <div className="toolbar history-toolbar">

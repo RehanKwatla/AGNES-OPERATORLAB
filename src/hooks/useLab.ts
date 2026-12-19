@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type ActivityItem, type Analysis, type CompareRunsResponse, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type ScalingSweepResponse, type Settings } from '../api/client'
+import { ApiError, api, type ActivityItem, type Analysis, type CompareRunsResponse, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type RunSummary, type ScalingSweepResponse, type Settings, type UsageSummary } from '../api/client'
 
 const TOKEN_KEY = 'operatorlab-token'
 const EXPERIMENT_KEY = 'operatorlab-experiment'
@@ -100,6 +100,9 @@ export function useLab(notify: (message: string) => void) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [health, setHealth] = useState<'checking' | 'ok' | 'offline'>('checking')
+  const [agnesConfigured, setAgnesConfigured] = useState<boolean | null>(null)
+  const [usage, setUsage] = useState<UsageSummary | null>(null)
+  const [experimentRuns, setExperimentRuns] = useState<RunSummary[]>([])
 
   const refresh = useCallback(async () => {
     if (!token) return
@@ -117,19 +120,27 @@ export function useLab(notify: (message: string) => void) {
         setRun(null)
       return
     }
-    const [projectPage, historyPage, activityPage, settingsRow, me] = await Promise.all([
-      api.projects(token), api.history(token), api.activity(token), api.settings(token), api.me(token),
+    const [projectPage, historyPage, activityPage, settingsRow, me, usageData] = await Promise.all([
+      api.projects(token), api.history(token), api.activity(token), api.settings(token), api.me(token), api.usage(token, '7d'),
     ])
     setProjects(projectPage.items)
     setHistory(historyPage.items)
     setActivity(activityPage.items)
     setSettings(settingsRow)
     setDisplayName(me.display_name)
+    setUsage(usageData)
     const experimentId = sessionStorage.getItem(EXPERIMENT_KEY)
-    if (!experimentId) return
+    if (!experimentId) {
+      setExperimentRuns([])
+      return
+    }
     try {
-      const restored = await api.experiment(token, experimentId)
+      const [restored, runsPage] = await Promise.all([
+        api.experiment(token, experimentId),
+        api.experimentRuns(token, experimentId),
+      ])
       setExperiment(restored)
+      setExperimentRuns(runsPage.items)
       const suggestionSource = [...restored.sources].reverse().find(source => source.role === 'suggestion')
       setSuggestion(suggestionSource ? { source_id: suggestionSource.id, content: suggestionSource.content } : null)
       try {
@@ -147,7 +158,10 @@ export function useLab(notify: (message: string) => void) {
 
   useEffect(() => {
     api.operators().then(page => setOperators(page.items)).catch(() => setOperators([]))
-    api.health().then(() => setHealth('ok')).catch(() => setHealth('offline'))
+    api.health().then(res => {
+      setHealth('ok')
+      setAgnesConfigured(typeof res.agnes_configured === 'boolean' ? res.agnes_configured : null)
+    }).catch(() => setHealth('offline'))
   }, [])
 
   useEffect(() => {
@@ -196,7 +210,7 @@ export function useLab(notify: (message: string) => void) {
   }
 
   return {
-    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health,
+    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, experimentRuns,
     demoLogin: () => guard(async () => {
       if (health === 'ok') {
         try {
@@ -346,6 +360,18 @@ export function useLab(notify: (message: string) => void) {
       await refresh()
       notify('Experiment saved')
     }),
+    updateExperiment: (body: Record<string, unknown>) => guard(async () => {
+      if (!token || !experiment) return
+      if (token === DEMO_TOKEN) {
+        setExperiment({ ...experiment, ...body } as Experiment)
+        notify('Experiment updated (demo)')
+        return
+      }
+      const updated = await api.updateExperiment(token, experiment.id, body)
+      setExperiment(updated)
+      await refresh()
+      notify('Experiment updated')
+    }),
     deleteExperiment: (experimentId: string) => guard(async () => {
       if (!token) return
       if (token === DEMO_TOKEN) {
@@ -489,7 +515,12 @@ export function useLab(notify: (message: string) => void) {
       setSettings(await api.saveSettings(token, body))
       notify('Settings saved')
     }),
-    exportHistory: () => guard(async () => {
+    changePassword: (currentPassword: string, newPassword: string) => guard(async () => {
+      if (!token || token === DEMO_TOKEN) return
+      await api.changePassword(token, currentPassword, newPassword)
+      notify('Password updated')
+    }),
+    exportHistory: (params?: { q?: string; status?: string }) => guard(async () => {
       if (!token) return
       if (token === DEMO_TOKEN) {
         const csv = 'Experiment,Project,Operator,Verification,Speedup\n' + history.map(h => `"${h.name}","${h.project_name}","${h.operator_name}","${h.verification_status ?? ''}","${h.speedup ?? ''}"`).join('\n')
@@ -501,7 +532,7 @@ export function useLab(notify: (message: string) => void) {
         URL.revokeObjectURL(link.href)
         return
       }
-      const csv = await api.historyCsv(token)
+      const csv = await api.historyCsv(token, params)
       const blob = new Blob([csv], { type: 'text/csv' })
       const link = document.createElement('a')
       link.href = URL.createObjectURL(blob)
