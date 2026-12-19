@@ -7,7 +7,7 @@ OPERATORS: tuple[dict[str, object], ...] = (
         "tag": "MATRIX · O(n³)",
         "symbol": "▦",
         "complexity": "O(n^3)",
-        "executable": False,
+        "executable": True,
     },
     {
         "code": "sparse-gemm",

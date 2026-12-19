@@ -18,6 +18,7 @@ REGISTRY: dict[str, OperatorBinding] = {
     SPARSE_NAME: OperatorBinding(SPARSE_NAME, SPARSE_ENTRY, SPARSE_BASELINE, "csr"),
     "sparse-gemm": OperatorBinding(SPARSE_NAME, SPARSE_ENTRY, SPARSE_BASELINE, "csr"),
     DENSE_NAME: OperatorBinding(DENSE_NAME, DENSE_ENTRY, DENSE_BASELINE, "dense"),
+    "blocked-gemm": OperatorBinding(DENSE_NAME, DENSE_ENTRY, DENSE_BASELINE, "dense"),
 }
 
 

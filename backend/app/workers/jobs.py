@@ -9,6 +9,10 @@ from app.repositories.access import latest_source, operator_by_id
 from app.services.runs import fail_run, persist_report
 
 DEFAULT_CANDIDATE = "def sparse_gemm(A, B):\n    return A @ B\n"
+DEFAULT_CANDIDATES = {
+    "sparse-gemm": "def sparse_gemm(A, B):\n    return A @ B\n",
+    "blocked-gemm": "def dense_gemm(A, B):\n    return A @ B\n",
+}
 
 
 def execute_run(run_id: str) -> None:
@@ -25,25 +29,25 @@ def execute_run(run_id: str) -> None:
         run.updated_at = utcnow()
         db.commit()
         operator = operator_by_id(db, experiment.operator_id)
-        if operator.code != "sparse-gemm":
+        if operator.code not in DEFAULT_CANDIDATES:
             fail_run(db, run, experiment, "not_executable", "This operator cannot be executed.")
             db.commit()
             return
         baseline = db.get(SourceArtifact, run.baseline_source_id) if run.baseline_source_id else None
-        if baseline is None or experiment.density is None:
-            fail_run(db, run, experiment, "invalid_experiment", "Sparse GEMM needs a baseline and a density.")
+        if baseline is None or (operator.code == "sparse-gemm" and experiment.density is None):
+            fail_run(db, run, experiment, "invalid_experiment", "This experiment is missing a baseline source or required density.")
             db.commit()
             return
         suggestion = latest_source(db, experiment.id, "suggestion")
-        candidate_source = DEFAULT_CANDIDATE if suggestion is None else suggestion.content
+        candidate_source = DEFAULT_CANDIDATES[operator.code] if suggestion is None else suggestion.content
         origin = "builtin" if suggestion is None else suggestion.origin
         metadata = None if suggestion is None else suggestion.model_metadata
         report = run_operator(
-            "sparse-gemm",
+            operator.code,
             rows=experiment.rows,
             cols=experiment.cols,
             inner=experiment.inner_dim,
-            density=experiment.density,
+            density=experiment.density if experiment.density is not None else 1.0,
             seed=experiment.seed,
             dtype=experiment.dtype,
             atol=experiment.atol,

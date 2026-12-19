@@ -368,6 +368,21 @@ def patch_settings(payload: SettingsUpdate, user: User = Depends(current_user), 
 
 
 def _limit_login(host: str) -> None:
+    try:
+        from redis import Redis
+
+        client = Redis.from_url(get_settings().redis_url)
+        key = f"login_hits:{host}"
+        count = client.incr(key)
+        if count == 1:
+            client.expire(key, 60)
+        if int(count) > 30:
+            raise AppError(429, "rate_limited", "Too many login attempts. Wait a minute and try again.")
+        return
+    except AppError:
+        raise
+    except Exception:
+        pass
     now = time.monotonic()
     hits = [stamp for stamp in _login_hits.get(host, []) if now - stamp < 60]
     if len(hits) >= 30:
