@@ -124,3 +124,53 @@ def compare_runs(db: Session, user: User, left_id: UUID, right_id: UUID) -> dict
         }
 
     return {"left": side(left), "right": side(right)}
+
+
+def usage_summary(db: Session, user: User, window: str = "7d") -> dict:
+    from datetime import datetime, timedelta, timezone
+
+    days = {"7d": 7, "30d": 30, "90d": 90}.get(window, 7)
+    now = datetime.now(timezone.utc)
+    since = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = db.execute(
+        select(Run, VerificationResult.status, BenchmarkResult.baseline_sample_seconds, BenchmarkResult.candidate_sample_seconds)
+        .join(Experiment, Experiment.id == Run.experiment_id)
+        .join(Project, Project.id == Experiment.project_id)
+        .join(Workspace, Workspace.id == Project.workspace_id)
+        .outerjoin(VerificationResult, VerificationResult.run_id == Run.id)
+        .outerjoin(BenchmarkResult, BenchmarkResult.run_id == Run.id)
+        .where(Workspace.owner_user_id == user.id, Run.created_at >= since)
+    ).all()
+
+    buckets = {(since + timedelta(days=i)).date().isoformat(): 0 for i in range(days)}
+    total_runs = 0
+    succeeded_runs = 0
+    failed_runs = 0
+    verified_passes = 0
+    cpu_seconds = 0.0
+
+    for run, verification_status, base_samples, cand_samples in rows:
+        total_runs += 1
+        if run.status == "succeeded":
+            succeeded_runs += 1
+        elif run.status == "failed":
+            failed_runs += 1
+        if verification_status == "pass":
+            verified_passes += 1
+        if isinstance(base_samples, list):
+            cpu_seconds += sum(float(x) for x in base_samples)
+        if isinstance(cand_samples, list):
+            cpu_seconds += sum(float(x) for x in cand_samples)
+        day_key = run.created_at.date().isoformat()
+        if day_key in buckets:
+            buckets[day_key] += 1
+
+    return {
+        "window": f"{days}d",
+        "total_runs": total_runs,
+        "succeeded_runs": succeeded_runs,
+        "failed_runs": failed_runs,
+        "verified_passes": verified_passes,
+        "cpu_seconds": round(cpu_seconds, 6),
+        "throughput": [{"date": date, "runs": count} for date, count in buckets.items()],
+    }

@@ -14,7 +14,7 @@ from app.deps import current_user, db_session
 from app.models import User
 from app.repositories.access import latest_source, owned_experiment, owned_project
 from app.repositories.activity import log_activity
-from app.schemas.auth import LoginRequest, MeResponse, RegisterRequest, TokenResponse
+from app.schemas.auth import LoginRequest, MeResponse, PasswordChangeRequest, RegisterRequest, TokenResponse
 from app.schemas.common import Page
 from app.models import SourceArtifact
 from app.models.base import utcnow
@@ -25,8 +25,9 @@ from app.schemas.operator import OperatorResponse
 from app.schemas.project import ProjectCreate, ProjectResponse, ProjectUpdate
 from app.schemas.run import RunCreate, RunResponse, RunResultsResponse, RunStatusResponse, ScalingSweepRequest, ScalingSweepResponse
 from app.schemas.settings import SettingsResponse, SettingsUpdate
-from app.services.history import compare_runs, history_csv, list_activity, list_history
+from app.services.history import compare_runs, history_csv, list_activity, list_history, usage_summary
 from app.services.identity import (
+    change_password,
     create_experiment,
     create_project,
     current_profile,
@@ -95,6 +96,11 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(db_sess
 @router.get("/auth/me", response_model=MeResponse)
 def me(user: User = Depends(current_user), db: Session = Depends(db_session)) -> MeResponse:
     return current_profile(db, user)
+
+
+@router.patch("/auth/password")
+def patch_password(payload: PasswordChangeRequest, user: User = Depends(current_user), db: Session = Depends(db_session)) -> dict:
+    return change_password(db, user, payload.current_password, payload.new_password)
 
 
 @router.get("/operators", response_model=Page[OperatorResponse])
@@ -355,6 +361,15 @@ def activity(
 ) -> Page[ActivityItem]:
     items, total = list_activity(db, user, limit=limit, offset=offset)
     return _page(items, total, limit, offset)
+
+
+@router.get("/usage")
+def usage(
+    window: str = Query(default="7d", pattern="^(7d|30d|90d)$"),
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+) -> dict:
+    return usage_summary(db, user, window)
 
 
 @router.get("/settings", response_model=SettingsResponse)

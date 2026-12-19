@@ -84,6 +84,15 @@ def current_profile(db: Session, user: User) -> MeResponse:
     )
 
 
+def change_password(db: Session, user: User, current_password: str, new_password: str) -> dict:
+    if not verify_password(current_password, user.password_hash):
+        raise AppError(401, "invalid_credentials", "Current password is incorrect.")
+    user.password_hash = hash_password(new_password)
+    user.updated_at = utcnow()
+    db.commit()
+    return {"status": "ok"}
+
+
 def _project_response(project: Project, experiment_count: int, last_run_at) -> ProjectResponse:
     return ProjectResponse(
         id=project.id,
