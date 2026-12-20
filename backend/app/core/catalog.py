@@ -117,7 +117,7 @@ OPERATORS: tuple[dict[str, object], ...] = (
         "tag": "VECTOR · FMA",
         "symbol": "·",
         "complexity": "O(n)",
-        "executable": False,
+        "executable": True,
     },
     {
         "code": "stencil-3d",

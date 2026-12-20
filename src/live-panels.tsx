@@ -325,6 +325,11 @@ export function LiveWorkspace({
   const storedCandidate = [...(lab.experiment?.sources ?? [])].reverse().find(source => source.role === 'suggestion')?.content
   const storedBaseline = lab.experiment?.sources.find(source => source.role === 'baseline')?.content
   const [candidate, setCandidate] = useState(storedCandidate ?? 'def sparse_gemm(A, B):\n    return A @ B\n')
+  const candidateFor = (code: string | undefined) => {
+    if (code === 'blocked-gemm') return 'def dense_gemm(A, B):\n    return A @ B\n'
+    if (code === 'dot-product') return 'import numpy as np\n\ndef dot_product(a, b):\n    return np.dot(a, b)\n'
+    return 'def sparse_gemm(A, B):\n    return A @ B\n'
+  }
   const fileRef = useRef<HTMLInputElement>(null)
   const appliedInitialRef = useRef(false)
 
@@ -390,7 +395,7 @@ export function LiveWorkspace({
       <div>
         <div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / OPERATOR WORKSPACE</div>
         <h1>Configure workload</h1>
-        <p>Only Sparse GEMM runs in the sandbox. Other catalogue entries stay visible and refuse execution.</p>
+        <p>Sparse GEMM, blocked GEMM, and dot product run in the sandbox. Other catalogue entries stay visible and refuse execution.</p>
       </div>
       <div className="heading-actions">
         <button className="button button-secondary" onClick={() => fileRef.current?.click()}><Upload size={15}/> Upload source</button>
@@ -458,7 +463,7 @@ export function LiveWorkspace({
           </select>
 
           <label className="field-label" htmlFor="ws-operator">Operator</label>
-          <select id="ws-operator" className="form-select" value={operatorId} onChange={event => setOperatorId(event.target.value)}>
+          <select id="ws-operator" className="form-select" value={operatorId} onChange={event => { const nextId = event.target.value; setOperatorId(nextId); const next = lab.operators.find(item => item.id === nextId); if (!storedCandidate) setCandidate(candidateFor(next?.code)) }}>
             {lab.operators.map(item => <option key={item.id} value={item.id}>{item.symbol} {item.name}{item.executable ? '' : ' · catalog only'}</option>)}
           </select>
           {selected && <p className="field-hint">{selected.summary}</p>}
