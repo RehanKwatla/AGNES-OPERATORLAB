@@ -303,7 +303,10 @@ def run_operator(
         "memory_bytes": memory_bytes,
         "matrix_format": binding.matrix_format,
         "entry_point": binding.entry_point,
-        "reference": "scipy.sparse.csr_matrix multiplication" if binding.matrix_format == "csr" else "numpy.matmul",
+        "reference": {
+            "csr": "scipy.sparse.csr_matrix multiplication",
+            "vector": "numpy.dot",
+        }.get(binding.matrix_format, "numpy.matmul"),
     }
     chosen_baseline = binding.baseline_source if baseline_source is None else baseline_source
     reason = _validate(configuration, chosen_baseline, candidate_source)
@@ -313,7 +316,14 @@ def run_operator(
         report.candidate_source_sha256 = _sha256_text(candidate_source) if candidate_source else None
         return report
 
-    if binding.matrix_format == "csr":
+    if binding.matrix_format == "vector":
+        rng = np.random.Generator(np.random.PCG64(seed))
+        dtype_np = np.dtype(dtype)
+        length = rows
+        left_vector = rng.standard_normal(length).astype(dtype_np)
+        right_vector = rng.standard_normal(length).astype(dtype_np)
+        matrices = [("Configured input", left_vector, right_vector)]
+    elif binding.matrix_format == "csr":
         matrices = build_sparse_cases(
             rows=rows,
             cols=cols,
@@ -330,7 +340,33 @@ def run_operator(
     reports: list[CaseReport] = []
     with TemporaryDirectory(prefix="operatorlab-run-") as temporary:
         root = Path(temporary)
-        if binding.matrix_format == "csr":
+        if binding.matrix_format == "vector":
+            name, left, right = matrices[0]
+            case_dir = root / "case-0"
+            case_dir.mkdir()
+            input_path = case_dir / "inputs.npz"
+            np.savez(input_path, a=left, b=right)
+            digest = hashlib.sha256(input_path.read_bytes()).hexdigest()
+            reports.append(
+                _run_case(
+                    workdir=case_dir,
+                    matrix_format="vector",
+                    entry_point=binding.entry_point,
+                    baseline_source=chosen_baseline,
+                    candidate_source=candidate_source,
+                    input_path=input_path,
+                    input_sha256=digest,
+                    case_name=name,
+                    dtype_name=dtype,
+                    atol=atol,
+                    rtol=rtol,
+                    warmup=warmup,
+                    samples=samples,
+                    timeout_seconds=timeout_seconds,
+                    memory_bytes=memory_bytes,
+                )
+            )
+        elif binding.matrix_format == "csr":
             for index, case in enumerate(matrices):
                 case_dir = root / f"case-{index}"
                 case_dir.mkdir()

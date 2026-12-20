@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.core.security import create_access_token, hash_password, verify_password
 from app.engine.operators.dense_matmul import BASELINE_SOURCE as DENSE_BASELINE_SOURCE
+from app.engine.operators.dot_product import BASELINE_SOURCE as DOT_BASELINE_SOURCE
 from app.engine.operators.sparse_matmul import BASELINE_SOURCE
 from app.models import Experiment, Operator, Project, Run, SourceArtifact, User, UserSettings, Workspace
 from app.models.base import utcnow
@@ -326,6 +327,9 @@ def create_experiment(db: Session, user: User, payload: ExperimentCreate) -> Exp
         if operator.code == "blocked-gemm":
             content = DENSE_BASELINE_SOURCE
             filename = "naive_dense_gemm.py"
+        elif operator.code == "dot-product":
+            content = DOT_BASELINE_SOURCE
+            filename = "naive_dot_product.py"
         else:
             content = builtin_baseline_source()
             filename = "naive_csr_spgemm.py"

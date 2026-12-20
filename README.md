@@ -100,7 +100,7 @@ OperatorLab is built around a multi-stage pipeline where candidate kernels are a
 
 ## Key Capabilities
 
-- **15-Operator Catalog with Honest Execution Boundaries:** Displays all 15 GPU/CPU operator entries (`sparse-gemm` is executable with full SciPy verification; the remaining 14 return a structured `"not executable yet"` error rather than falling through to an unrelated kernel).
+- **15-Operator Catalog with Honest Execution Boundaries:** Displays all 15 operator entries. `sparse-gemm`, `blocked-gemm`, and `dot-product` execute against a trusted reference. The other 12 return a structured non-executable error rather than falling through to an unrelated kernel.
 - **Zero-Fake-Metrics Guarantee:** All dashboard KPIs, verification tables, benchmark bars, and experiment histories reflect persisted database records from real runs.
 - **Formula-Injection-Safe CSV Export:** `GET /api/v1/history.csv` prefixes cells starting with `=`, `+`, `-`, or `@` with a single quote.
 - **Input Bounds Enforcement:** Rejects matrix dimensions outside `1..512`, density outside `(0, 1]`, or source uploads exceeding `200,000` characters.
@@ -113,10 +113,12 @@ OperatorLab is built around a multi-stage pipeline where candidate kernels are a
 | Group | Operators | Execution Status |
 | :--- | :--- | :--- |
 | **Matrix** | `Sparse GEMM` (`sparse-gemm`) | **Executable** (SciPy CSR reference + pattern suite) |
-| **Matrix** | Blocked GEMM, Batched GEMM | Catalog entry (structured non-executable response) |
+| **Matrix** | `Blocked GEMM` (`blocked-gemm`) | **Executable** (NumPy matmul reference) |
+| **Matrix** | Batched GEMM | Catalog entry (structured non-executable response) |
 | **Neural** | Tiled Attention, Flash Attention, Layer Normalization | Catalog entry (structured non-executable response) |
 | **Signal** | Radix-4 FFT, 2D FFT, FIR Convolution | Catalog entry (structured non-executable response) |
-| **Vector** | Tree Reduction, Prefix Scan, Dot Product | Catalog entry (structured non-executable response) |
+| **Vector** | `Dot product` (`dot-product`) | **Executable** (NumPy dot reference, length is `rows`) |
+| **Vector** | Tree Reduction, Prefix Scan | Catalog entry (structured non-executable response) |
 | **Stencil** | Stencil 3D, Finite Difference, Laplacian 3D | Catalog entry (structured non-executable response) |
 
 ---
@@ -246,7 +248,7 @@ Base path: `/api/v1`. Authenticated routes require `Authorization: Bearer <token
 | `POST` | `/auth/register` | No | Create user, workspace, and default settings |
 | `POST` | `/auth/login` | No | Issue HS256 JWT (rate-limited per client IP) |
 | `GET` | `/auth/me` | Yes | Return current user and workspace |
-| `GET` | `/operators` | No | List 15 catalog operators (`sparse-gemm` executable) |
+| `GET` | `/operators` | No | List 15 catalog operators (`sparse-gemm`, `blocked-gemm`, and `dot-product` executable) |
 | `GET` | `/operators/{id}` | No | Read single operator definition |
 | `GET, POST` | `/projects` | Yes | List and create projects |
 | `GET, PATCH, DELETE` | `/projects/{id}` | Yes | Read, update, or delete a project |

@@ -1,3 +1,6 @@
+from app.engine.operators.dot_product import BASELINE_SOURCE as DOT_BASELINE
+from app.engine.operators.dot_product import ENTRY_POINT as DOT_ENTRY
+from app.engine.operators.dot_product import OPERATOR_NAME as DOT_NAME
 from app.engine.operators.dense_matmul import BASELINE_SOURCE as DENSE_BASELINE
 from app.engine.operators.dense_matmul import ENTRY_POINT as DENSE_ENTRY
 from app.engine.operators.dense_matmul import OPERATOR_NAME as DENSE_NAME
@@ -19,6 +22,7 @@ REGISTRY: dict[str, OperatorBinding] = {
     "sparse-gemm": OperatorBinding(SPARSE_NAME, SPARSE_ENTRY, SPARSE_BASELINE, "csr"),
     DENSE_NAME: OperatorBinding(DENSE_NAME, DENSE_ENTRY, DENSE_BASELINE, "dense"),
     "blocked-gemm": OperatorBinding(DENSE_NAME, DENSE_ENTRY, DENSE_BASELINE, "dense"),
+    DOT_NAME: OperatorBinding(DOT_NAME, DOT_ENTRY, DOT_BASELINE, "vector"),
 }
 
 

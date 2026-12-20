@@ -11,7 +11,7 @@ Errors use `{ "error": { "code", "message", "details" } }`. A resource owned by 
 | POST | `/auth/login` | no | Return a JWT. Rate limited per client address. |
 | GET | `/auth/me` | yes | Current user and workspace. |
 | PATCH | `/auth/password` | yes | Change the signed-in user's password. |
-| GET | `/operators` | no | Operator catalogue (`sparse-gemm` and `blocked-gemm` are executable). |
+| GET | `/operators` | no | Operator catalogue (`sparse-gemm`, `blocked-gemm`, and `dot-product` are executable). |
 | GET | `/operators/{id}` | no | One operator. |
 | GET, POST | `/projects` | yes | List and create projects. |
 | GET, PATCH, DELETE | `/projects/{id}` | yes | Read, update, or delete one project. |

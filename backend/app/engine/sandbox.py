@@ -84,6 +84,9 @@ HARNESS = textwrap.dedent(
     def reference_dense(left, right):
         return left @ right
 
+    def reference_vector(left, right):
+        return np.dot(np.asarray(left), np.asarray(right))
+
     def main():
         job = json.loads(Path("job.json").read_text())
         payload = np.load(job["input_path"])
@@ -96,7 +99,12 @@ HARNESS = textwrap.dedent(
         lock_worker()
         clock = time.perf_counter
         if job["role"] == "reference":
-            function = reference_csr if job["matrix_format"] == "csr" else reference_dense
+            if job["matrix_format"] == "csr":
+                function = reference_csr
+            elif job["matrix_format"] == "vector":
+                function = reference_vector
+            else:
+                function = reference_dense
         else:
             function = load_function(job["source_path"], job["entry_point"])
         output = to_dense(function(left, right))

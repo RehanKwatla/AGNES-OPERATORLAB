@@ -53,6 +53,20 @@ def dense_gemm(A, B):
     return A @ B
 """
 
+DOT_CANDIDATE = """
+import numpy as np
+
+def dot_product(a, b):
+    return np.dot(a, b)
+"""
+
+DOT_ZERO = """
+import numpy as np
+
+def dot_product(a, b):
+    return np.dot(a, b) * 0
+"""
+
 
 def _run(**overrides):
     params = {
@@ -269,6 +283,48 @@ def test_larger_problem_stays_inside_the_configured_limit():
     assert report.verification_status == "pass"
     assert report.cases[0].candidate_output is not None
     assert report.cases[0].candidate_output.shape == [32, 32]
+
+
+def test_dot_product_matches_numpy_and_a_zero_candidate_fails():
+    report = run_operator(
+        "dot-product",
+        rows=32,
+        cols=1,
+        inner=1,
+        density=1.0,
+        seed=4,
+        dtype="float64",
+        atol=1e-6,
+        rtol=0.0,
+        candidate_source=DOT_CANDIDATE,
+        samples=2,
+        warmup=0,
+        include_suite=False,
+    )
+    assert report.execution_status == "succeeded"
+    assert report.verification_status == "pass"
+    assert report.configuration["reference"] == "numpy.dot"
+    assert report.max_absolute_error is not None
+    assert report.max_absolute_error <= 1e-6
+    assert report.speedup is not None
+    failed = run_operator(
+        "dot-product",
+        rows=32,
+        cols=1,
+        inner=1,
+        density=1.0,
+        seed=4,
+        dtype="float64",
+        atol=1e-6,
+        rtol=0.0,
+        candidate_source=DOT_ZERO,
+        samples=1,
+        warmup=0,
+        include_suite=False,
+    )
+    assert failed.execution_status == "succeeded"
+    assert failed.verification_status == "fail"
+    assert failed.speedup is None
 
 
 def test_dense_product_uses_the_same_verifier():

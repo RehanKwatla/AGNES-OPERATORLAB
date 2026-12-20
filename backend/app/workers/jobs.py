@@ -12,6 +12,7 @@ DEFAULT_CANDIDATE = "def sparse_gemm(A, B):\n    return A @ B\n"
 DEFAULT_CANDIDATES = {
     "sparse-gemm": "def sparse_gemm(A, B):\n    return A @ B\n",
     "blocked-gemm": "def dense_gemm(A, B):\n    return A @ B\n",
+    "dot-product": "import numpy as np\n\ndef dot_product(a, b):\n    return np.dot(a, b)\n",
 }
 
 
