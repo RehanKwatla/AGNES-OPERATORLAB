@@ -67,6 +67,22 @@ def dot_product(a, b):
     return np.dot(a, b) * 0
 """
 
+LAYER_CANDIDATE = """
+import numpy as np
+
+def layer_norm(x, eps):
+    mean = np.mean(x)
+    variance = np.mean((x - mean) ** 2)
+    return (x - mean) / np.sqrt(variance + eps)
+"""
+
+LAYER_ZERO = """
+import numpy as np
+
+def layer_norm(x, eps):
+    return np.zeros_like(x)
+"""
+
 
 def _run(**overrides):
     params = {
@@ -318,6 +334,50 @@ def test_dot_product_matches_numpy_and_a_zero_candidate_fails():
         atol=1e-6,
         rtol=0.0,
         candidate_source=DOT_ZERO,
+        samples=1,
+        warmup=0,
+        include_suite=False,
+    )
+    assert failed.execution_status == "succeeded"
+    assert failed.verification_status == "fail"
+    assert failed.speedup is None
+
+
+def test_layer_norm_matches_numpy_and_a_zero_candidate_fails():
+    report = run_operator(
+        "layer-normalization",
+        rows=32,
+        cols=1,
+        inner=1,
+        density=1.0,
+        seed=6,
+        dtype="float64",
+        atol=1e-6,
+        rtol=0.0,
+        candidate_source=LAYER_CANDIDATE,
+        samples=2,
+        warmup=0,
+        include_suite=False,
+    )
+    assert report.execution_status == "succeeded"
+    assert report.verification_status == "pass"
+    assert report.configuration["reference"] == "numpy mean and population variance, epsilon 1e-5"
+    assert report.max_absolute_error is not None
+    assert report.max_absolute_error <= 1e-6
+    assert report.speedup is not None
+    assert report.cases[0].candidate_output is not None
+    assert report.cases[0].candidate_output.shape == [32]
+    failed = run_operator(
+        "layer-normalization",
+        rows=32,
+        cols=1,
+        inner=1,
+        density=1.0,
+        seed=6,
+        dtype="float64",
+        atol=1e-6,
+        rtol=0.0,
+        candidate_source=LAYER_ZERO,
         samples=1,
         warmup=0,
         include_suite=False,

@@ -1,3 +1,6 @@
+from app.engine.operators.layer_norm import BASELINE_SOURCE as LAYER_BASELINE
+from app.engine.operators.layer_norm import ENTRY_POINT as LAYER_ENTRY
+from app.engine.operators.layer_norm import OPERATOR_NAME as LAYER_NAME
 from app.engine.operators.dot_product import BASELINE_SOURCE as DOT_BASELINE
 from app.engine.operators.dot_product import ENTRY_POINT as DOT_ENTRY
 from app.engine.operators.dot_product import OPERATOR_NAME as DOT_NAME
@@ -23,6 +26,7 @@ REGISTRY: dict[str, OperatorBinding] = {
     DENSE_NAME: OperatorBinding(DENSE_NAME, DENSE_ENTRY, DENSE_BASELINE, "dense"),
     "blocked-gemm": OperatorBinding(DENSE_NAME, DENSE_ENTRY, DENSE_BASELINE, "dense"),
     DOT_NAME: OperatorBinding(DOT_NAME, DOT_ENTRY, DOT_BASELINE, "vector"),
+    LAYER_NAME: OperatorBinding(LAYER_NAME, LAYER_ENTRY, LAYER_BASELINE, "layer-norm"),
 }
 
 

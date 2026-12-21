@@ -87,6 +87,12 @@ HARNESS = textwrap.dedent(
     def reference_vector(left, right):
         return np.dot(np.asarray(left), np.asarray(right))
 
+    def reference_layer_norm(values, eps):
+        values = np.asarray(values)
+        mean = np.mean(values)
+        variance = np.mean((values - mean) ** 2)
+        return (values - mean) / np.sqrt(variance + np.asarray(eps))
+
     def main():
         job = json.loads(Path("job.json").read_text())
         payload = np.load(job["input_path"])
@@ -103,6 +109,8 @@ HARNESS = textwrap.dedent(
                 function = reference_csr
             elif job["matrix_format"] == "vector":
                 function = reference_vector
+            elif job["matrix_format"] == "layer-norm":
+                function = reference_layer_norm
             else:
                 function = reference_dense
         else:
