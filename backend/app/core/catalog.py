@@ -57,7 +57,7 @@ OPERATORS: tuple[dict[str, object], ...] = (
         "tag": "NEURAL · VECTOR",
         "symbol": "⊙",
         "complexity": "O(n)",
-        "executable": False,
+        "executable": True,
     },
     {
         "code": "radix-4-fft",
