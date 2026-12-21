@@ -11,7 +11,7 @@ const DEMO_OPERATORS: Operator[] = [
   { id: 'op-batched-gemm', code: 'batched-gemm', name: 'Batched GEMM', category: 'Matrix', summary: 'Grouped matrix products across batches', tag: 'BATCH · GPU', symbol: '▧', executable: false },
   { id: 'op-tiled-attention', code: 'tiled-attention', name: 'Tiled attention', category: 'Neural', summary: 'Memory-efficient scaled dot product', tag: 'NEURAL · GPU', symbol: '◈', executable: false },
   { id: 'op-flash-attention', code: 'flash-attention', name: 'Flash attention', category: 'Neural', summary: 'Fused attention with tiled memory access', tag: 'NEURAL · FUSED', symbol: '◉', executable: false },
-  { id: 'op-layer-normalization', code: 'layer-normalization', name: 'Layer normalization', category: 'Neural', summary: 'Stable normalization across feature axes', tag: 'NEURAL · VECTOR', symbol: '⊙', executable: false },
+  { id: 'op-layer-normalization', code: 'layer-normalization', name: 'Layer normalization', category: 'Neural', summary: 'Stable normalization across feature axes', tag: 'NEURAL · VECTOR', symbol: '⊙', executable: true },
   { id: 'op-radix-4-fft', code: 'radix-4-fft', name: 'Radix-4 FFT', category: 'Signal', summary: 'Factorized fast Fourier transform', tag: 'SIGNAL · O(n log n)', symbol: '⌁', executable: false },
   { id: 'op-fft-2d', code: 'fft-2d', name: '2D FFT', category: 'Signal', summary: 'Separable transform for image workloads', tag: 'SIGNAL · 2D', symbol: '▦', executable: false },
   { id: 'op-fir-convolution', code: 'fir-convolution', name: 'FIR convolution', category: 'Signal', summary: 'Windowed finite impulse response filter', tag: 'SIGNAL · FIR', symbol: '∿', executable: false },
@@ -464,7 +464,7 @@ export function useLab(notify: (message: string) => void) {
       if (token === DEMO_TOKEN) {
         const op = (operators.length > 0 ? operators : DEMO_OPERATORS).find(item => item.id === experiment.operator_id)
         if (op && !op.executable) {
-          throw new ApiError(422, 'operator_not_executable', `${op.name} is catalog-only. Sparse GEMM, blocked GEMM, and dot product can run.`)
+          throw new ApiError(422, 'operator_not_executable', `${op.name} is catalog-only. Sparse GEMM, blocked GEMM, dot product, and layer normalization can run.`)
         }
         throw new Error('This local demo session cannot execute Python source. Sign in to the backend demo account to run the candidate in the sandbox.')
       }

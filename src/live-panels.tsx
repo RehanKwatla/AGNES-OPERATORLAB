@@ -328,6 +328,7 @@ export function LiveWorkspace({
   const candidateFor = (code: string | undefined) => {
     if (code === 'blocked-gemm') return 'def dense_gemm(A, B):\n    return A @ B\n'
     if (code === 'dot-product') return 'import numpy as np\n\ndef dot_product(a, b):\n    return np.dot(a, b)\n'
+    if (code === 'layer-normalization') return 'import numpy as np\n\ndef layer_norm(x, eps):\n    mean = np.mean(x)\n    variance = np.mean((x - mean) ** 2)\n    return (x - mean) / np.sqrt(variance + eps)\n'
     return 'def sparse_gemm(A, B):\n    return A @ B\n'
   }
   const fileRef = useRef<HTMLInputElement>(null)
@@ -395,7 +396,7 @@ export function LiveWorkspace({
       <div>
         <div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / OPERATOR WORKSPACE</div>
         <h1>Configure workload</h1>
-        <p>Sparse GEMM, blocked GEMM, and dot product run in the sandbox. Other catalogue entries stay visible and refuse execution.</p>
+        <p>Sparse GEMM, blocked GEMM, dot product, and layer normalization run in the sandbox. Other catalogue entries stay visible and refuse execution.</p>
       </div>
       <div className="heading-actions">
         <button className="button button-secondary" onClick={() => fileRef.current?.click()}><Upload size={15}/> Upload source</button>

@@ -9,6 +9,7 @@ import numpy as np
 from app.engine.benchmarking.memory import RSS_MEANING, TRACEMALLOC_MEANING, rss_to_bytes
 from app.engine.benchmarking.statistics import runtime_improvement_percent, speedup, summarize
 from app.engine.benchmarking.timer import DEVICE, TIMING_METHOD
+from app.engine.operators.layer_norm import EPS as LAYER_NORM_EPS
 from app.engine.operators.registry import get_operator
 from app.engine.sandbox import WorkerResult, run_worker, sandbox_backend
 from app.engine.schemas import CaseReport, MemoryStats, OutputMeta, RunReport, SampleStats
@@ -306,6 +307,7 @@ def run_operator(
         "reference": {
             "csr": "scipy.sparse.csr_matrix multiplication",
             "vector": "numpy.dot",
+            "layer-norm": "numpy mean and population variance, epsilon 1e-5",
         }.get(binding.matrix_format, "numpy.matmul"),
     }
     chosen_baseline = binding.baseline_source if baseline_source is None else baseline_source
@@ -316,7 +318,13 @@ def run_operator(
         report.candidate_source_sha256 = _sha256_text(candidate_source) if candidate_source else None
         return report
 
-    if binding.matrix_format == "vector":
+    if binding.matrix_format == "layer-norm":
+        rng = np.random.Generator(np.random.PCG64(seed))
+        dtype_np = np.dtype(dtype)
+        values = rng.standard_normal(rows).astype(dtype_np)
+        epsilon = np.array(LAYER_NORM_EPS, dtype=dtype_np)
+        matrices = [("Configured input", values, epsilon)]
+    elif binding.matrix_format == "vector":
         rng = np.random.Generator(np.random.PCG64(seed))
         dtype_np = np.dtype(dtype)
         length = rows
@@ -340,7 +348,7 @@ def run_operator(
     reports: list[CaseReport] = []
     with TemporaryDirectory(prefix="operatorlab-run-") as temporary:
         root = Path(temporary)
-        if binding.matrix_format == "vector":
+        if binding.matrix_format in {"vector", "layer-norm"}:
             name, left, right = matrices[0]
             case_dir = root / "case-0"
             case_dir.mkdir()
@@ -350,7 +358,7 @@ def run_operator(
             reports.append(
                 _run_case(
                     workdir=case_dir,
-                    matrix_format="vector",
+                    matrix_format=binding.matrix_format,
                     entry_point=binding.entry_point,
                     baseline_source=chosen_baseline,
                     candidate_source=candidate_source,

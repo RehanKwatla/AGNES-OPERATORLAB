@@ -46,7 +46,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. Sign in, create a project, save a Sparse GEMM experiment, and run it. Other catalogue operators are visible and return `not_executable` if a run is requested.
+Open `http://localhost:5173`. Sign in, create a project, and run Sparse GEMM, blocked GEMM, dot product, or layer normalization. The other catalogue operators are visible and return `not_executable` if a run is requested. Layer normalization uses a vector of length `rows` and epsilon `1e-5`.
 
 ## Tests
 
