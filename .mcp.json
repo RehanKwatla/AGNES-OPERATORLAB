@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "operatorlab": {
+      "command": "./backend/.venv/bin/python",
+      "args": ["-m", "app.mcp_server"],
+      "env": {
+        "PYTHONPATH": "backend",
+        "OPERATORLAB_API_URL": "http://127.0.0.1:8000"
+      }
+    }
+  }
+}

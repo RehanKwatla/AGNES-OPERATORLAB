@@ -1,0 +1,7 @@
+{
+  "name": "operatorlab",
+  "version": "1.0.0",
+  "description": "AGNES OperatorLab MCP server, interactive workbench UI, and kernel optimization skill.",
+  "mcpServers": "./mcp_config.json",
+  "skills": "./skills"
+}
