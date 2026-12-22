@@ -131,11 +131,12 @@ def test_unsupported_n_triggers_controlled_fallback_with_partial_failure(monkeyp
     settings = get_settings()
     monkeypatch.setattr(settings, "agnes_api_key", "server-key")
     monkeypatch.setattr("app.ai.error_handler.time.sleep", lambda *_args, **_kwargs: None)
-    calls = {"fallback": 0}
+    calls = {"probe": 0, "fallback": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode("utf-8"))
         if "n" in body:
+            calls["probe"] += 1
             return httpx.Response(400, json={"error": {"message": "Unsupported parameter: n"}})
         calls["fallback"] += 1
         if calls["fallback"] == 3:
@@ -155,6 +156,8 @@ def test_unsupported_n_triggers_controlled_fallback_with_partial_failure(monkeyp
         n=5,
         transport=httpx.MockTransport(handler),
     )
+    assert calls["probe"] == 1
+    assert calls["fallback"] == 5
     assert res.fallback_used is True
     assert len(res.records) == 5
     succeeded = [r for r in res.records if r.error_code is None]

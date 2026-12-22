@@ -163,14 +163,18 @@ def generate_completions(
 
     # Probe provider-supported `n` in a single request first.
     probe_payload = {**base_payload, "n": n}
+    last_probe_response: list[httpx.Response] = []
 
     def probe_request():
         with httpx.Client(transport=transport, timeout=settings.agnes_timeout_seconds) as client:
-            return client.post(
+            resp = client.post(
                 url,
                 json=probe_payload,
                 headers={"Authorization": f"Bearer {settings.agnes_api_key}"},
             )
+            last_probe_response.clear()
+            last_probe_response.append(resp)
+            return resp
 
     try:
         response, retries = call_with_retries(probe_request)
@@ -214,9 +218,9 @@ def generate_completions(
     except AppError as exc:
         if exc.code != "agnes_error":
             raise
-        # Re-check if the 4xx was specifically due to unsupported `n` by running a raw single probe check.
-        raw_resp = probe_request()
-        unsupported, reason = _is_unsupported_param_error(raw_resp, "n")
+        if not last_probe_response:
+            raise
+        unsupported, reason = _is_unsupported_param_error(last_probe_response[0], "n")
         if not unsupported:
             raise
 

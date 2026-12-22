@@ -60,6 +60,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter(prefix="/api/v1")
 _login_hits: dict[str, list[float]] = {}
+_candidate_gen_hits: dict[str, list[float]] = {}
 
 
 class ReviewRequest(BaseModel):
@@ -279,6 +280,7 @@ def generate_candidate_batch(
     user: User = Depends(current_user),
     db: Session = Depends(db_session),
 ) -> CandidateBatchResponse:
+    _limit_candidate_generation(str(user.id))
     return create_candidate_batch(db, user, experiment_id, payload)
 
 
@@ -444,3 +446,35 @@ def _limit_login(host: str) -> None:
         raise AppError(429, "rate_limited", "Too many login attempts. Wait a minute and try again.")
     hits.append(now)
     _login_hits[host] = hits
+
+
+def _limit_candidate_generation(user_id: str, max_requests: int = 10, window_seconds: int = 600) -> None:
+    try:
+        from redis import Redis
+
+        client = Redis.from_url(get_settings().redis_url)
+        key = f"candidate_gen_hits:{user_id}"
+        count = client.incr(key)
+        if count == 1:
+            client.expire(key, window_seconds)
+        if int(count) > max_requests:
+            raise AppError(
+                429,
+                "rate_limited",
+                "Too many candidate generation requests. Wait before starting another batch.",
+            )
+        return
+    except AppError:
+        raise
+    except Exception:
+        pass
+    now = time.monotonic()
+    hits = [stamp for stamp in _candidate_gen_hits.get(user_id, []) if now - stamp < window_seconds]
+    if len(hits) >= max_requests:
+        raise AppError(
+            429,
+            "rate_limited",
+            "Too many candidate generation requests. Wait before starting another batch.",
+        )
+    hits.append(now)
+    _candidate_gen_hits[user_id] = hits

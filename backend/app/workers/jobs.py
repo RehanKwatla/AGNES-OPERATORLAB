@@ -2,11 +2,9 @@ import os
 from uuid import UUID
 
 from app.database import SessionLocal
-from app.engine.runner import run_operator
 from app.models import Experiment, Run, SourceArtifact
 from app.models.base import utcnow
 from app.repositories.access import latest_source, operator_by_id
-from app.services.runs import fail_run, persist_report
 
 DEFAULT_CANDIDATE = "def sparse_gemm(A, B):\n    return A @ B\n"
 DEFAULT_CANDIDATES = {
@@ -18,6 +16,9 @@ DEFAULT_CANDIDATES = {
 
 
 def execute_run(run_id: str) -> None:
+    from app.engine.runner import run_operator
+    from app.services.runs import fail_run, persist_report
+
     db = SessionLocal()
     try:
         run = db.get(Run, UUID(run_id))
@@ -76,6 +77,7 @@ def execute_run(run_id: str) -> None:
 
 
 def execute_candidate_batch(batch_id: str) -> None:
+    from app.core.errors import AppError
     from app.models import CandidateBatch
     from app.services.candidates import run_candidate_batch_pipeline
 
@@ -85,6 +87,16 @@ def execute_candidate_batch(batch_id: str) -> None:
         if batch is None or batch.status not in {"queued", "generating"}:
             return
         run_candidate_batch_pipeline(db, batch)
+    except AppError as exc:
+        db.rollback()
+        batch = db.get(CandidateBatch, UUID(batch_id))
+        if batch is not None and batch.status in {"queued", "generating", "verifying"}:
+            batch.status = "failed"
+            batch.error_code = exc.code
+            batch.error_message = exc.message[:500]
+            batch.finished_at = utcnow()
+            batch.updated_at = utcnow()
+            db.commit()
     except Exception as exc:
         db.rollback()
         batch = db.get(CandidateBatch, UUID(batch_id))

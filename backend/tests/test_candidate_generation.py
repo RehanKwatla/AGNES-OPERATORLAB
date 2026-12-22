@@ -158,3 +158,59 @@ def test_ranking_returns_none_when_no_candidate_passes_verification():
     assert rank_batch_evaluations([c_fail, c_err]) is None
     assert c_fail.rank is None
     assert c_err.rank is None
+
+
+def test_execute_candidate_batch_preserves_app_error_codes(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.core.errors import AppError
+    from app.workers import jobs
+
+    batch = SimpleNamespace(
+        id=uuid4(),
+        status="queued",
+        error_code=None,
+        error_message=None,
+        finished_at=None,
+        updated_at=None,
+    )
+
+    class FakeSession:
+        def __init__(self):
+            self.committed = False
+
+        def get(self, _model, _pk):
+            return batch
+
+        def rollback(self):
+            pass
+
+        def commit(self):
+            self.committed = True
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(jobs, "SessionLocal", lambda: FakeSession())
+
+    def raise_unconfigured(_db, _batch):
+        raise AppError(503, "agnes_unconfigured", "AGNES_API_KEY is not configured on the server.")
+
+    monkeypatch.setattr("app.services.candidates.run_candidate_batch_pipeline", raise_unconfigured)
+    jobs.execute_candidate_batch(str(batch.id))
+    assert batch.status == "failed"
+    assert batch.error_code == "agnes_unconfigured"
+    assert "AGNES_API_KEY" in (batch.error_message or "")
+
+    batch.status = "queued"
+    batch.error_code = None
+    batch.error_message = None
+
+    def raise_unauth(_db, _batch):
+        raise AppError(502, "agnes_unauthorized", "Agnes rejected the server API key.")
+
+    monkeypatch.setattr("app.services.candidates.run_candidate_batch_pipeline", raise_unauth)
+    jobs.execute_candidate_batch(str(batch.id))
+    assert batch.status == "failed"
+    assert batch.error_code == "agnes_unauthorized"
+    assert batch.error_message == "Agnes rejected the server API key."

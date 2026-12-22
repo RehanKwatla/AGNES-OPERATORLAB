@@ -24,6 +24,17 @@ def test_candidate_endpoints_require_authentication():
     r3 = client.get(f"/api/v1/candidates/{cand_id}")
     assert r3.status_code == 401
 
+    # Streamable HTTP /mcp must reject unauthenticated and invalid-token requests
+    mcp_no_auth = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert mcp_no_auth.status_code == 401
+
+    mcp_bad_auth = client.post(
+        "/mcp",
+        headers={"Authorization": "Bearer not-a-valid-jwt"},
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+    )
+    assert mcp_bad_auth.status_code == 401
+
 
 def test_candidate_batch_flow_and_duplicate_guard(database, monkeypatch):
     client = TestClient(app)
