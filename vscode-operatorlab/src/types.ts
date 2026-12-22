@@ -198,6 +198,61 @@ export interface ExperimentCreateRequest {
   source?: { filename: string; content: string; origin?: 'editor' | 'upload' }
 }
 
+export interface StrategyClassification {
+  category: string
+  name: string
+  description: string
+  trade_offs: string
+  evidence_source: 'ast_verified'
+  ast_signals: string[]
+  claimed_note: string | null
+  claim_matches_ast: boolean | null
+}
+
+export interface BatchDiversityReport {
+  total_candidates: number
+  valid_unique_candidates: number
+  exact_duplicates: number
+  near_duplicate_pairs: Array<{ candidate_a_id: string; candidate_b_id: string; ast_similarity: number }>
+  strategy_coverage: Record<string, number>
+  distinct_strategies: number
+  mean_pairwise_similarity: number | null
+  diversity_score: number
+  diagnostics: string[]
+}
+
+export interface BenchmarkStability {
+  sample_count: number
+  median_seconds: number | null
+  min_seconds: number | null
+  max_seconds: number | null
+  iqr_seconds: number | null
+  cv: number | null
+  rating: 'stable' | 'moderate' | 'noisy' | 'insufficient_samples'
+}
+
+export interface CandidateIntelligenceItem {
+  candidate_id: string
+  strategy: StrategyClassification
+  diff_added_lines: number
+  diff_removed_lines: number
+  verification_status: string
+  execution_status: string
+  outcome_explanation: string
+  speedup: number | null
+  rank: number | null
+  stability: BenchmarkStability | null
+}
+
+export interface BatchIntelligenceReport {
+  batch_id: string
+  status: string
+  diversity: BatchDiversityReport
+  candidates: CandidateIntelligenceItem[]
+  winner_summary: string
+  measured_evidence_only: true
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,

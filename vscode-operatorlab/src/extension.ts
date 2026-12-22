@@ -5,6 +5,7 @@ import { AuthService } from './auth'
 import { classifyCandidateStatus, formatSpeedup } from './candidateParser'
 import {
   ApiError,
+  type BatchIntelligenceReport,
   type CandidateBatchResponse,
   type CandidateDetail,
   type LocalAnalysisResult,
@@ -50,6 +51,7 @@ export function activate(context: vscode.ExtensionContext) {
   let panel: vscode.WebviewPanel | undefined
   let currentAnalysis: LocalAnalysisResult | undefined
   let currentBatch: CandidateBatchResponse | undefined
+  let currentIntelligence: BatchIntelligenceReport | undefined
   let selectedCandidate: CandidateDetail | undefined
   let compareLeft: CandidateDetail | undefined
   let compareRight: CandidateDetail | undefined
@@ -72,6 +74,7 @@ export function activate(context: vscode.ExtensionContext) {
       userEmail: email,
       analysis: currentAnalysis,
       batch: currentBatch,
+      intelligence: currentIntelligence,
       selectedCandidate,
       compareLeft,
       compareRight,
@@ -358,7 +361,13 @@ export function activate(context: vscode.ExtensionContext) {
         return
       }
       try {
-        currentBatch = await makeClient().getCandidateBatch(currentBatch.batch_id)
+        const client = makeClient()
+        currentBatch = await client.getCandidateBatch(currentBatch.batch_id)
+        try {
+          currentIntelligence = await client.getBatchIntelligence(currentBatch.batch_id)
+        } catch {
+          currentIntelligence = undefined
+        }
         await refreshPanel()
       } catch (err) {
         handleError(err)

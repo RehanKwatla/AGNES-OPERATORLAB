@@ -2,6 +2,7 @@ import { isSecureBackendUrl } from './auth'
 import { validateBatchResponse } from './candidateParser'
 import {
   ApiError,
+  type BatchIntelligenceReport,
   type CandidateBatchResponse,
   type CandidateDetail,
   type CandidateGenerationRequest,
@@ -155,8 +156,8 @@ export class AgnesApiClient {
     return validateBatchResponse(raw)
   }
 
-  async getBatchIntelligence(batchId: string): Promise<Record<string, unknown>> {
-    return await this.request<Record<string, unknown>>(
+  async getBatchIntelligence(batchId: string): Promise<BatchIntelligenceReport> {
+    return await this.request<BatchIntelligenceReport>(
       `/api/v1/candidates/batches/${encodeURIComponent(batchId)}/intelligence`,
     )
   }
