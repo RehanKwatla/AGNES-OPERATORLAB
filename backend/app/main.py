@@ -8,7 +8,63 @@ from fastapi.responses import JSONResponse
 from app.api.router import router
 from app.config import get_settings
 from app.core.errors import AppError
+from app.core.security import decode_access_token
+from app.database import SessionLocal
 from app.mcp_server import mcp
+from app.models import User
+
+
+class _MCPAuthMiddleware:
+    """Require a valid OperatorLab Bearer JWT for all Streamable HTTP /mcp requests."""
+
+    def __init__(self, asgi_app) -> None:
+        self.asgi_app = asgi_app
+
+    async def _send_unauthorized(self, send, message: str = "Authentication required.") -> None:
+        import json
+
+        body = json.dumps(
+            {"error": {"code": "unauthorized", "message": message, "details": {}}}
+        ).encode("utf-8")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 401,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.asgi_app(scope, receive, send)
+            return
+        headers = {k.lower(): v for k, v in scope.get("headers", [])}
+        auth_value = headers.get(b"authorization", b"").decode("latin-1")
+        if not auth_value.lower().startswith("bearer "):
+            await self._send_unauthorized(send)
+            return
+        token = auth_value[7:].strip()
+        if not token:
+            await self._send_unauthorized(send)
+            return
+        try:
+            user_id = decode_access_token(token)
+        except AppError:
+            await self._send_unauthorized(send)
+            return
+        db = SessionLocal()
+        try:
+            user = db.get(User, user_id)
+            if user is None:
+                await self._send_unauthorized(send)
+                return
+        finally:
+            db.close()
+        await self.asgi_app(scope, receive, send)
 
 
 @asynccontextmanager
@@ -27,7 +83,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 app.include_router(router)
-app.mount("/mcp", mcp.streamable_http_app())
+app.mount("/mcp", _MCPAuthMiddleware(mcp.streamable_http_app()))
 
 
 @app.exception_handler(AppError)

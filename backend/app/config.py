@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     agnes_api_key: str = ""
     agnes_model: str = "agnes-2.5-flash"
     agnes_timeout_seconds: float = 30.0
+    nucleus_sampling_enabled: bool = True
 
     @field_validator("database_url")
     @classmethod

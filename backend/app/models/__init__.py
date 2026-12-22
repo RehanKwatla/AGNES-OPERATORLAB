@@ -1,6 +1,7 @@
 from app.models.activity import ActivityLog
 from app.models.base import Base
 from app.models.benchmark import BenchmarkResult
+from app.models.candidate import CandidateArtifact, CandidateBatch, CandidateEvaluation
 from app.models.experiment import Experiment
 from app.models.operator import Operator
 from app.models.project import Project
@@ -15,6 +16,9 @@ __all__ = [
     "ActivityLog",
     "Base",
     "BenchmarkResult",
+    "CandidateArtifact",
+    "CandidateBatch",
+    "CandidateEvaluation",
     "Experiment",
     "Operator",
     "Project",

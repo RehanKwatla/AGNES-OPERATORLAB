@@ -1,0 +1,196 @@
+import hashlib
+import uuid
+from datetime import datetime, timezone
+
+import httpx
+
+from app.ai.agnes_client import generate_completions
+from app.ai.prompt_builder import GENERATION_PROMPT_VERSION, candidate_generation_messages
+from app.ai.response_parser import (
+    choice_text,
+    extract_candidate_payload,
+    normalize_and_hash_source,
+    validate_candidate_ast,
+)
+from app.ai.schemas import (
+    CandidateBatch,
+    CandidateGenerationRequest,
+    CandidateGenerationResult,
+    GeneratedCandidate,
+)
+from app.config import get_settings
+
+
+def generate_candidates(
+    request: CandidateGenerationRequest,
+    *,
+    rows: int | None = None,
+    cols: int | None = None,
+    inner_dim: int | None = None,
+    density: float | None = None,
+    dtype: str = "float64",
+    batch_id: str | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> CandidateGenerationResult:
+    """Generate, validate, and deduplicate Sparse GEMM candidates via Nucleus Sampling."""
+    started = datetime.now(timezone.utc)
+    resolved_batch_id = batch_id or str(uuid.uuid4())
+    parent_sha256 = hashlib.sha256(request.source_code.encode("utf-8")).hexdigest()
+    messages = candidate_generation_messages(
+        source=request.source_code,
+        instructions=request.instructions,
+        rows=rows,
+        cols=cols,
+        inner_dim=inner_dim,
+        density=density,
+        dtype=dtype,
+    )
+
+    multi = generate_completions(
+        messages,
+        temperature=request.temperature,
+        top_p=request.top_p,
+        max_tokens=request.max_tokens,
+        n=request.num_candidates,
+        transport=transport,
+    )
+
+    settings = get_settings()
+    candidates: list[GeneratedCandidate] = []
+    seen_norm_hashes: dict[str, str] = {}
+
+    for record in multi.records:
+        if record.error_code is not None or not record.choices:
+            candidates.append(
+                GeneratedCandidate(
+                    candidate_id=str(uuid.uuid4()),
+                    source_code="",
+                    content_sha256="",
+                    normalized_sha256=None,
+                    is_duplicate=False,
+                    duplicate_of_candidate_id=None,
+                    generation_status="failed",
+                    validation_status="not_validated",
+                    validation_error=None,
+                    model=record.model or settings.agnes_model,
+                    response_id=record.response_id,
+                    prompt_tokens=record.prompt_tokens,
+                    completion_tokens=record.completion_tokens,
+                    temperature=request.temperature,
+                    top_p=request.top_p,
+                    max_tokens=request.max_tokens,
+                    error_code=record.error_code or "empty_choices",
+                    error_message=record.error_message or "Provider returned no completion choices.",
+                )
+            )
+            continue
+
+        # When provider returns N choices in a single response, split usage metadata only on the first
+        # or retain per-record response_id accurately without fabricating per-choice token counts.
+        for idx, choice in enumerate(record.choices):
+            cand_id = str(uuid.uuid4())
+            prompt_tokens = record.prompt_tokens if idx == 0 else None
+            completion_tokens = record.completion_tokens if idx == 0 and len(record.choices) == 1 else None
+            try:
+                raw_text = choice_text(choice)
+                source_code, strategy = extract_candidate_payload(raw_text)
+            except Exception as exc:
+                candidates.append(
+                    GeneratedCandidate(
+                        candidate_id=cand_id,
+                        source_code="",
+                        content_sha256="",
+                        normalized_sha256=None,
+                        is_duplicate=False,
+                        duplicate_of_candidate_id=None,
+                        generation_status="failed",
+                        validation_status="malformed",
+                        validation_error=str(exc),
+                        model=record.model,
+                        response_id=record.response_id,
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        temperature=request.temperature,
+                        top_p=request.top_p,
+                        max_tokens=request.max_tokens,
+                        error_code="agnes_malformed",
+                        error_message=str(exc),
+                    )
+                )
+                continue
+
+            raw_sha, norm_sha = normalize_and_hash_source(source_code)
+            validation = validate_candidate_ast(source_code, expected_name="sparse_gemm", expected_args=2)
+            duplicate_of: str | None = None
+            is_duplicate = False
+            if validation.valid:
+                if norm_sha in seen_norm_hashes:
+                    is_duplicate = True
+                    duplicate_of = seen_norm_hashes[norm_sha]
+                else:
+                    seen_norm_hashes[norm_sha] = cand_id
+
+            candidates.append(
+                GeneratedCandidate(
+                    candidate_id=cand_id,
+                    source_code=source_code,
+                    content_sha256=raw_sha,
+                    normalized_sha256=norm_sha,
+                    is_duplicate=is_duplicate,
+                    duplicate_of_candidate_id=duplicate_of,
+                    generation_status="succeeded",
+                    validation_status=validation.status,
+                    validation_error=validation.error,
+                    model=record.model,
+                    response_id=record.response_id,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    temperature=request.temperature,
+                    top_p=request.top_p,
+                    max_tokens=request.max_tokens,
+                    strategy_note=strategy,
+                )
+            )
+
+    generated_count = sum(1 for c in candidates if c.generation_status == "succeeded")
+    failed_count = request.num_candidates - generated_count
+    unique_count = sum(
+        1 for c in candidates
+        if c.generation_status == "succeeded" and c.validation_status == "valid" and not c.is_duplicate
+    )
+
+    if generated_count == 0:
+        batch_status = "failed"
+    elif generated_count < request.num_candidates:
+        batch_status = "partial"
+    else:
+        batch_status = "succeeded"
+
+    batch = CandidateBatch(
+        batch_id=resolved_batch_id,
+        operator="sparse-gemm",
+        function_name="sparse_gemm",
+        prompt_version=GENERATION_PROMPT_VERSION,
+        parent_source_sha256=parent_sha256,
+        requested_candidates=request.num_candidates,
+        generated_candidates=generated_count,
+        unique_candidates=unique_count,
+        failed_candidates=max(failed_count, 0),
+        generation_status=batch_status,
+        fallback_used=multi.fallback_used,
+        fallback_reason=multi.unsupported_n_reason,
+        sampling_configuration={
+            "top_p": request.top_p,
+            "temperature": request.temperature,
+            "max_tokens": request.max_tokens,
+            "num_candidates": request.num_candidates,
+            "model": settings.agnes_model,
+        },
+        candidates=candidates,
+    )
+    elapsed_ms = max(int((datetime.now(timezone.utc) - started).total_seconds() * 1000), 0)
+    return CandidateGenerationResult(
+        batch=batch,
+        duration_ms=elapsed_ms,
+        created_at=started.isoformat(),
+    )

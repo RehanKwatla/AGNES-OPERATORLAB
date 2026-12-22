@@ -1,8 +1,8 @@
 {
   "name": "agnes-operatorlab",
   "displayName": "AGNES OperatorLab",
-  "description": "Verify, benchmark, and optimize numerical kernels in an isolated sandbox directly from VS Code and MCP-compatible IDEs.",
-  "version": "1.0.0",
+  "description": "Analyze, generate, verify, and compare optimized Sparse GEMM kernels directly from VS Code using the AGNES OperatorLab backend.",
+  "version": "1.1.0",
   "publisher": "sarthakpatil18",
   "license": "MIT",
   "repository": {
@@ -18,12 +18,13 @@
     "Other"
   ],
   "keywords": [
+    "agnes",
     "mcp",
     "numerical",
     "benchmark",
     "verification",
     "sparse-gemm",
-    "kernel"
+    "nucleus-sampling"
   ],
   "activationEvents": [
     "onStartupFinished"
@@ -32,22 +33,51 @@
   "contributes": {
     "commands": [
       {
-        "command": "operatorlab.verifyActiveKernel",
-        "title": "OperatorLab: Verify & Benchmark Active Kernel"
+        "command": "operatorlab.signIn",
+        "title": "AGNES: Sign In"
+      },
+      {
+        "command": "operatorlab.signOut",
+        "title": "AGNES: Sign Out"
+      },
+      {
+        "command": "operatorlab.analyzeCurrentFile",
+        "title": "AGNES: Analyze Current File"
+      },
+      {
+        "command": "operatorlab.generateCandidates",
+        "title": "AGNES: Generate Optimization Candidates"
+      },
+      {
+        "command": "operatorlab.verifyCandidate",
+        "title": "AGNES: Verify Candidate"
+      },
+      {
+        "command": "operatorlab.compareCandidates",
+        "title": "AGNES: Compare Candidates"
+      },
+      {
+        "command": "operatorlab.openDashboard",
+        "title": "AGNES: Open AGNES Dashboard"
+      },
+      {
+        "command": "operatorlab.refreshBatch",
+        "title": "AGNES: Refresh Candidate Batch"
       },
       {
         "command": "operatorlab.listOperators",
         "title": "OperatorLab: List Operators"
-      },
-      {
-        "command": "operatorlab.openWorkbench",
-        "title": "OperatorLab: Open Workbench"
       }
     ],
     "menus": {
       "editor/context": [
         {
-          "command": "operatorlab.verifyActiveKernel",
+          "command": "operatorlab.analyzeCurrentFile",
+          "when": "editorLangId == python",
+          "group": "navigation"
+        },
+        {
+          "command": "operatorlab.generateCandidates",
           "when": "editorLangId == python",
           "group": "navigation"
         }
@@ -56,29 +86,10 @@
     "configuration": {
       "title": "AGNES OperatorLab",
       "properties": {
-        "operatorlab.mode": {
-          "type": "string",
-          "enum": [
-            "remote",
-            "local"
-          ],
-          "default": "remote",
-          "description": "Use remote HTTP /mcp + /api/v1 server or local Python backend."
-        },
         "operatorlab.apiUrl": {
           "type": "string",
           "default": "http://127.0.0.1:8000",
-          "description": "Base URL of the OperatorLab FastAPI server (hosts /api/v1 and /mcp)."
-        },
-        "operatorlab.apiToken": {
-          "type": "string",
-          "default": "",
-          "description": "Optional Bearer token for authenticated OperatorLab API requests."
-        },
-        "operatorlab.pythonPath": {
-          "type": "string",
-          "default": "",
-          "description": "Optional path to Python interpreter with OperatorLab backend dependencies installed."
+          "description": "Base URL of the OperatorLab FastAPI server (remote URLs must use HTTPS). Credentials are stored securely in VS Code SecretStorage."
         }
       }
     }
@@ -86,6 +97,7 @@
   "scripts": {
     "build": "tsc -p ./",
     "watch": "tsc -watch -p ./",
+    "test": "npm run build && node --test dist/test/extension.test.js",
     "package": "npm run build && npx @vscode/vsce package"
   },
   "devDependencies": {

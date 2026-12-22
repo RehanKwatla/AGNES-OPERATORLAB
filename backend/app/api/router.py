@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.analyzer import analyze_source
 from app.ai.optimizer import review_source, suggest_candidate
+from app.ai.schemas import CandidateGenerationRequest
 from app.config import get_settings
 from app.core.errors import AppError
 from app.deps import current_user, db_session
@@ -19,6 +20,13 @@ from app.schemas.common import Page
 from app.models import SourceArtifact
 from app.models.base import utcnow
 from app.schemas.experiment import ExperimentCreate, ExperimentListItem, ExperimentResponse, ExperimentUpdate, SourceInput
+from app.services.candidates import (
+    CandidateBatchResponse,
+    CandidateDetailResponse,
+    create_candidate_batch,
+    get_candidate_batch_detail,
+    get_candidate_detail,
+)
 from app.services.identity import _sha256
 from app.schemas.history import ActivityItem, HistoryItem
 from app.schemas.operator import OperatorResponse
@@ -52,6 +60,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter(prefix="/api/v1")
 _login_hits: dict[str, list[float]] = {}
+_candidate_gen_hits: dict[str, list[float]] = {}
 
 
 class ReviewRequest(BaseModel):
@@ -260,6 +269,39 @@ def suggestions(experiment_id: UUID, user: User = Depends(current_user), db: Ses
     return suggest_candidate(db, user, experiment_id).model_dump()
 
 
+@router.post(
+    "/experiments/{experiment_id}/candidates/generate",
+    response_model=CandidateBatchResponse,
+    status_code=202,
+)
+def generate_candidate_batch(
+    experiment_id: UUID,
+    payload: CandidateGenerationRequest,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+) -> CandidateBatchResponse:
+    _limit_candidate_generation(str(user.id))
+    return create_candidate_batch(db, user, experiment_id, payload)
+
+
+@router.get("/candidates/batches/{batch_id}", response_model=CandidateBatchResponse)
+def candidate_batch(
+    batch_id: UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+) -> CandidateBatchResponse:
+    return get_candidate_batch_detail(db, user, batch_id)
+
+
+@router.get("/candidates/{candidate_id}", response_model=CandidateDetailResponse)
+def candidate_detail(
+    candidate_id: UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+) -> CandidateDetailResponse:
+    return get_candidate_detail(db, user, candidate_id)
+
+
 @router.post("/sources/{source_id}/review")
 def review(source_id: UUID, payload: ReviewRequest, user: User = Depends(current_user), db: Session = Depends(db_session)) -> dict:
     return review_source(db, user, source_id, payload.decision, payload.note)
@@ -404,3 +446,35 @@ def _limit_login(host: str) -> None:
         raise AppError(429, "rate_limited", "Too many login attempts. Wait a minute and try again.")
     hits.append(now)
     _login_hits[host] = hits
+
+
+def _limit_candidate_generation(user_id: str, max_requests: int = 10, window_seconds: int = 600) -> None:
+    try:
+        from redis import Redis
+
+        client = Redis.from_url(get_settings().redis_url)
+        key = f"candidate_gen_hits:{user_id}"
+        count = client.incr(key)
+        if count == 1:
+            client.expire(key, window_seconds)
+        if int(count) > max_requests:
+            raise AppError(
+                429,
+                "rate_limited",
+                "Too many candidate generation requests. Wait before starting another batch.",
+            )
+        return
+    except AppError:
+        raise
+    except Exception:
+        pass
+    now = time.monotonic()
+    hits = [stamp for stamp in _candidate_gen_hits.get(user_id, []) if now - stamp < window_seconds]
+    if len(hits) >= max_requests:
+        raise AppError(
+            429,
+            "rate_limited",
+            "Too many candidate generation requests. Wait before starting another batch.",
+        )
+    hits.append(now)
+    _candidate_gen_hits[user_id] = hits

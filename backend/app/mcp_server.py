@@ -17,13 +17,15 @@ UI_HTML_PATH = Path(__file__).with_name("mcp_ui.html")
 mcp = MCPServer("AGNES OperatorLab")
 
 
-def _api_base(api_url: str) -> str:
-    return (api_url or os.environ.get("OPERATORLAB_API_URL") or "http://127.0.0.1:8000").rstrip("/")
+def _configured_api_base() -> str:
+    return (os.environ.get("OPERATORLAB_API_URL") or "http://127.0.0.1:8000").rstrip("/")
 
 
-def _auth_headers(token: str) -> dict[str, str]:
+def _require_auth_headers(token: str) -> dict[str, str]:
     resolved = token or os.environ.get("OPERATORLAB_API_TOKEN", "")
-    return {"Authorization": f"Bearer {resolved}"} if resolved else {}
+    if not resolved:
+        raise ValueError("Authentication token is required (pass token or set OPERATORLAB_API_TOKEN).")
+    return {"Authorization": f"Bearer {resolved}"}
 
 
 @mcp.tool(
@@ -136,53 +138,183 @@ def analyze_kernel_static(
 
 @mcp.tool(
     title="Check OperatorLab API health",
-    description="Query /api/v1/health on a running OperatorLab backend.",
+    description="Query /api/v1/health on the configured OperatorLab backend.",
 )
-def api_health(api_url: str = "") -> CallToolResult:
-    url = f"{_api_base(api_url)}/api/v1/health"
-    response = httpx.get(url, timeout=10.0)
-    payload = response.json()
-    return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
-        structuredContent=payload,
-        isError=not response.is_success,
-    )
+def api_health() -> CallToolResult:
+    try:
+        url = f"{_configured_api_base()}/api/v1/health"
+        response = httpx.get(url, timeout=10.0)
+        payload = response.json()
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=not response.is_success,
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        payload = {"error": str(exc)}
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=True,
+        )
 
 
 @mcp.tool(
     title="List OperatorLab experiments via API",
-    description="Fetch experiments from a running OperatorLab API.",
+    description="Fetch experiments from the configured OperatorLab API.",
 )
-def api_list_experiments(project_id: str = "", api_url: str = "", token: str = "") -> CallToolResult:
-    params = {"limit": 50}
-    if project_id:
-        params["project_id"] = project_id
-    response = httpx.get(f"{_api_base(api_url)}/api/v1/experiments", params=params, headers=_auth_headers(token), timeout=10.0)
-    payload = response.json()
-    return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
-        structuredContent=payload,
-        isError=not response.is_success,
-    )
+def api_list_experiments(project_id: str = "", token: str = "") -> CallToolResult:
+    try:
+        headers = _require_auth_headers(token)
+        params: dict[str, str | int] = {"limit": 50}
+        if project_id:
+            params["project_id"] = project_id
+        response = httpx.get(
+            f"{_configured_api_base()}/api/v1/experiments",
+            params=params,
+            headers=headers,
+            timeout=10.0,
+        )
+        payload = response.json()
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=not response.is_success,
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        payload = {"error": str(exc)}
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=True,
+        )
 
 
 @mcp.tool(
     title="Compare two OperatorLab runs via API",
-    description="Fetch side-by-side verification and benchmark comparison for two run IDs.",
+    description="Fetch side-by-side verification and benchmark comparison for two run IDs from the configured OperatorLab API.",
 )
-def api_compare_runs(left_run_id: str, right_run_id: str, api_url: str = "", token: str = "") -> CallToolResult:
-    response = httpx.get(
-        f"{_api_base(api_url)}/api/v1/benchmarks/compare",
-        params={"left": left_run_id, "right": right_run_id},
-        headers=_auth_headers(token),
-        timeout=10.0,
-    )
-    payload = response.json()
-    return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
-        structuredContent=payload,
-        isError=not response.is_success,
-    )
+def api_compare_runs(left_run_id: str, right_run_id: str, token: str = "") -> CallToolResult:
+    try:
+        headers = _require_auth_headers(token)
+        response = httpx.get(
+            f"{_configured_api_base()}/api/v1/benchmarks/compare",
+            params={"left": left_run_id, "right": right_run_id},
+            headers=headers,
+            timeout=10.0,
+        )
+        payload = response.json()
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=not response.is_success,
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        payload = {"error": str(exc)}
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=True,
+        )
+
+
+@mcp.tool(
+    title="Generate Nucleus Sampling candidates via API",
+    description="Trigger multi-candidate Top-p code generation and sandbox verification for a Sparse GEMM experiment on the OperatorLab backend.",
+)
+def api_generate_candidates(
+    experiment_id: str,
+    source_code: str,
+    instructions: str = "",
+    top_p: float = 0.9,
+    temperature: float = 0.7,
+    max_tokens: int = 1024,
+    token: str = "",
+) -> CallToolResult:
+    try:
+        headers = _require_auth_headers(token)
+        response = httpx.post(
+            f"{_configured_api_base()}/api/v1/experiments/{experiment_id}/candidates/generate",
+            json={
+                "source_code": source_code,
+                "function_name": "sparse_gemm",
+                "language": "Python",
+                "instructions": instructions,
+                "top_p": top_p,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "num_candidates": 5,
+            },
+            headers=headers,
+            timeout=15.0,
+        )
+        payload = response.json()
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=not response.is_success,
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        payload = {"error": str(exc)}
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=True,
+        )
+
+
+@mcp.tool(
+    title="Get candidate generation batch status via API",
+    description="Retrieve batch status, verification results, and correctness-first candidate rankings for a batch ID.",
+)
+def api_get_candidate_batch(batch_id: str, token: str = "") -> CallToolResult:
+    try:
+        headers = _require_auth_headers(token)
+        response = httpx.get(
+            f"{_configured_api_base()}/api/v1/candidates/batches/{batch_id}",
+            headers=headers,
+            timeout=10.0,
+        )
+        payload = response.json()
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=not response.is_success,
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        payload = {"error": str(exc)}
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=True,
+        )
+
+
+@mcp.tool(
+    title="Get candidate details via API",
+    description="Retrieve full source code and verification/benchmark evaluation details for a generated candidate ID.",
+)
+def api_get_candidate_details(candidate_id: str, token: str = "") -> CallToolResult:
+    try:
+        headers = _require_auth_headers(token)
+        response = httpx.get(
+            f"{_configured_api_base()}/api/v1/candidates/{candidate_id}",
+            headers=headers,
+            timeout=10.0,
+        )
+        payload = response.json()
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=not response.is_success,
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        payload = {"error": str(exc)}
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=True,
+        )
 
 
 @mcp.tool(
