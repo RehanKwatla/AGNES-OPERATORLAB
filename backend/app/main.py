@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,17 +8,26 @@ from fastapi.responses import JSONResponse
 from app.api.router import router
 from app.config import get_settings
 from app.core.errors import AppError
+from app.mcp_server import mcp
 
-app = FastAPI(title="AGNES OperatorLab", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(title="AGNES OperatorLab", version="1.0.0", lifespan=lifespan)
 settings = get_settings()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 app.include_router(router)
+app.mount("/mcp", mcp.streamable_http_app())
 
 
 @app.exception_handler(AppError)
