@@ -124,7 +124,7 @@
   "scripts": {
     "build": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "test": "npm run build && node --test dist/test/extension.test.js dist/test/integration.test.js dist/test/phase2.test.js dist/test/phase3_5.test.js dist/test/phase4.test.js",
+    "test": "npm run build && node --test dist/test/extension.test.js dist/test/integration.test.js dist/test/phase2.test.js dist/test/phase3_5.test.js dist/test/phase4.test.js dist/test/phase5.test.js",
     "package": "npm run build && npx @vscode/vsce package"
   },
   "devDependencies": {

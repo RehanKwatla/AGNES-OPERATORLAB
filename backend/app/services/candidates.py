@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.candidate_generator import generate_candidates
-from app.ai.prompt_builder import DOT_PRODUCT_PROMPT_VERSION, GENERATION_PROMPT_VERSION
+from app.ai.prompt_builder import DOT_PRODUCT_PROMPT_VERSION, GENERATION_PROMPT_VERSION, LAYER_NORM_PROMPT_VERSION
 from app.ai.schemas import CandidateGenerationRequest
 from app.config import get_settings
 from app.core.capabilities import get_capability
@@ -215,7 +215,13 @@ def create_candidate_batch(
         raise AppError(409, "batch_in_progress", "A candidate generation batch is already active for this experiment.")
 
     baseline = latest_source(db, experiment.id, "baseline")
-    prompt_ver = DOT_PRODUCT_PROMPT_VERSION if capability.code == "dot-product" else GENERATION_PROMPT_VERSION
+    prompt_ver = (
+        DOT_PRODUCT_PROMPT_VERSION
+        if capability.code == "dot-product"
+        else LAYER_NORM_PROMPT_VERSION
+        if capability.code == "layer-normalization"
+        else GENERATION_PROMPT_VERSION
+    )
     batch = CandidateBatch(
         experiment_id=experiment.id,
         requested_by_user_id=user.id,

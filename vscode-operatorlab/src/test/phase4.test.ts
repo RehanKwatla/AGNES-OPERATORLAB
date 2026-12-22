@@ -10,13 +10,13 @@ describe('Phase 4 Dot Product support in VS Code extension', () => {
     assert.equal(res.compatibleWithBackend, true)
   })
 
-  it('keeps blocked-gemm and layer-normalization disabled for generation', () => {
+  it('keeps blocked-gemm disabled for generation and supports layer-normalization', () => {
     const dense = analyzeLocalSelection('def dense_gemm(A, B):\n    return A @ B\n')
     assert.equal(dense.operatorCode, 'blocked-gemm')
     assert.equal(dense.compatibleWithBackend, false)
 
     const ln = analyzeLocalSelection('def layer_norm(x, eps):\n    return x / eps\n')
     assert.equal(ln.operatorCode, 'layer-normalization')
-    assert.equal(ln.compatibleWithBackend, false)
+    assert.equal(ln.compatibleWithBackend, true)
   })
 })

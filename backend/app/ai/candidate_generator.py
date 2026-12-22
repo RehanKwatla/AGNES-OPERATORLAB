@@ -8,8 +8,10 @@ from app.ai.agnes_client import generate_completions
 from app.ai.prompt_builder import (
     DOT_PRODUCT_PROMPT_VERSION,
     GENERATION_PROMPT_VERSION,
+    LAYER_NORM_PROMPT_VERSION,
     candidate_generation_messages,
     dot_product_generation_messages,
+    layer_norm_generation_messages,
 )
 from app.ai.response_parser import (
     choice_text,
@@ -54,6 +56,14 @@ def generate_candidates(
     if operator == "dot-product":
         prompt_version = DOT_PRODUCT_PROMPT_VERSION
         messages = dot_product_generation_messages(
+            source=request.source_code,
+            instructions=request.instructions,
+            rows=rows,
+            dtype=dtype,
+        )
+    elif operator == "layer-normalization":
+        prompt_version = LAYER_NORM_PROMPT_VERSION
+        messages = layer_norm_generation_messages(
             source=request.source_code,
             instructions=request.instructions,
             rows=rows,

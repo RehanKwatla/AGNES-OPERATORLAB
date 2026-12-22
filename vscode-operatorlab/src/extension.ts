@@ -298,7 +298,9 @@ export function activate(context: vscode.ExtensionContext) {
         const client = makeClient()
         const experiments = await client.listExperiments()
         const supportedExps = experiments.filter(
-          e => e.operator_code === currentAnalysis?.operatorCode && ['sparse-gemm', 'dot-product'].includes(e.operator_code),
+          e =>
+            e.operator_code === currentAnalysis?.operatorCode &&
+            ['sparse-gemm', 'dot-product', 'layer-normalization'].includes(e.operator_code),
         )
         if (supportedExps.length === 0) {
           vscode.window.showWarningMessage(
@@ -306,8 +308,12 @@ export function activate(context: vscode.ExtensionContext) {
           )
           return
         }
-        const targetFn: 'sparse_gemm' | 'dot_product' =
-          currentAnalysis.operatorCode === 'dot-product' ? 'dot_product' : 'sparse_gemm'
+        const targetFn: 'sparse_gemm' | 'dot_product' | 'layer_norm' =
+          currentAnalysis.operatorCode === 'dot-product'
+            ? 'dot_product'
+            : currentAnalysis.operatorCode === 'layer-normalization'
+              ? 'layer_norm'
+              : 'sparse_gemm'
         const pick = await vscode.window.showQuickPick(
           supportedExps.map(e => ({
             label: e.name,

@@ -57,7 +57,8 @@ export function analyzeLocalSelection(source: string): LocalAnalysisResult {
   const executable = operatorCode !== null
   const compatibleWithBackend =
     (hasSparseHints && functionName === 'sparse_gemm' && parameters.length === 2) ||
-    (operatorCode === 'dot-product' && functionName === 'dot_product' && parameters.length === 2)
+    (operatorCode === 'dot-product' && functionName === 'dot_product' && parameters.length === 2) ||
+    (operatorCode === 'layer-normalization' && functionName === 'layer_norm' && parameters.length === 2)
 
   const bottlenecks: string[] = []
   const opportunities: string[] = []

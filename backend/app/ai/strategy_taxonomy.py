@@ -15,6 +15,12 @@ StrategyCategory = Literal[
     "dot_scalar_loop",
     "dot_builtin_sum",
     "dot_compensated_or_blocked",
+    "ln_vectorized_numpy",
+    "ln_centered_two_pass",
+    "ln_welford_online",
+    "ln_fused_single_pass",
+    "ln_float64_accumulation",
+    "ln_scalar_loops",
     "hybrid_or_custom",
 ]
 
@@ -73,6 +79,36 @@ STRATEGY_TAXONOMY: dict[StrategyCategory, dict[str, str]] = {
         "name": "Compensated / Chunked Accumulation",
         "description": "Uses chunked/blocked slicing or Kahan-style compensation for numerical stability or locality.",
         "trade_offs": "Improves accuracy or cache behavior at the cost of extra instructions.",
+    },
+    "ln_vectorized_numpy": {
+        "name": "Vectorized NumPy Mean/Variance",
+        "description": "Uses compiled NumPy reductions (`np.mean`, `np.var(ddof=0)`, `np.std`).",
+        "trade_offs": "Concise and fast; creates temporary arrays for centering and scaling.",
+    },
+    "ln_centered_two_pass": {
+        "name": "Centered Two-Pass Variance",
+        "description": "Computes mean first, shifts `x - mean`, then accumulates population variance.",
+        "trade_offs": "Strong numerical stability with moderate memory bandwidth cost (two passes).",
+    },
+    "ln_welford_online": {
+        "name": "Welford Online Variance",
+        "description": "Computes mean and variance in a single streaming update pass (Welford algorithm).",
+        "trade_offs": "High numerical stability in one pass; slow in pure Python loops.",
+    },
+    "ln_fused_single_pass": {
+        "name": "Fused Single-Pass Normalization",
+        "description": "Combines mean, variance, and inverse-std scaling with minimized passes or E[x^2] - E[x]^2.",
+        "trade_offs": "Fewer memory passes; naive E[x^2] - E[x]^2 risks catastrophic cancellation.",
+    },
+    "ln_float64_accumulation": {
+        "name": "Float64 Precision Accumulation",
+        "description": "Promotes intermediate mean/variance reductions to float64 before casting back.",
+        "trade_offs": "Improved numerical precision on float32 inputs with slightly higher memory bandwidth.",
+    },
+    "ln_scalar_loops": {
+        "name": "Scalar Python Loop Normalization",
+        "description": "Explicit Python loops computing mean, variance, and normalized output.",
+        "trade_offs": "Zero NumPy temp arrays, but high Python interpreter overhead.",
     },
     "hybrid_or_custom": {
         "name": "Hybrid / Custom Strategy",
@@ -179,6 +215,52 @@ def classify_candidate_strategy(
                 claim_matches = any(k in low for k in ("loop", "scalar", "iter"))
             elif category == "dot_builtin_sum":
                 claim_matches = any(k in low for k in ("sum", "zip", "map", "builtin"))
+            else:
+                claim_matches = True
+        meta = STRATEGY_TAXONOMY[category]
+        return StrategyClassification(
+            category=category,
+            name=meta["name"],
+            description=meta["description"],
+            trade_offs=meta["trade_offs"],
+            ast_signals=signals or ["no_specific_signals"],
+            claimed_note=claimed_note,
+            claim_matches_ast=claim_matches,
+        )
+
+    if operator_code == "layer-normalization":
+        id_str = " ".join(names).lower()
+        if "welford" in id_str or ("m2" in id_str and loop_depth >= 1):
+            category = "ln_welford_online"
+            signals.append("welford_online_identifiers")
+        elif "float64" in names or "float64" in attrs:
+            category = "ln_float64_accumulation"
+            signals.append("float64_promotion")
+        elif "inv_std" in id_str or "inv_scale" in id_str or "rstd" in id_str:
+            category = "ln_fused_single_pass"
+            signals.append("fused_inv_std")
+        elif loop_depth >= 1:
+            category = "ln_scalar_loops"
+            signals.append(f"scalar_loop_depth_{loop_depth}")
+        elif "centered" in id_str or "shifted" in id_str or "diff" in id_str:
+            category = "ln_centered_two_pass"
+            signals.append("explicit_centered_pass")
+        elif "mean" in attrs or "var" in attrs or "std" in attrs:
+            category = "ln_vectorized_numpy"
+            signals.append("numpy_reduction")
+        else:
+            category = "hybrid_or_custom"
+        claim_matches = None
+        if claimed_note:
+            low = claimed_note.lower()
+            if category == "ln_welford_online":
+                claim_matches = "welford" in low or "online" in low
+            elif category == "ln_vectorized_numpy":
+                claim_matches = any(k in low for k in ("vector", "numpy", "mean", "var"))
+            elif category == "ln_scalar_loops":
+                claim_matches = "loop" in low or "scalar" in low
+            elif category == "ln_float64_accumulation":
+                claim_matches = "float64" in low or "double" in low or "precision" in low
             else:
                 claim_matches = True
         meta = STRATEGY_TAXONOMY[category]
