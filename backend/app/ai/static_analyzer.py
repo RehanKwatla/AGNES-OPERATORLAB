@@ -76,7 +76,24 @@ def _max_loop_depth(node: ast.AST, current: int = 0) -> int:
     return best
 
 
-def _detect_operator(tree: ast.Module, source: str, operator_hint: str | None) -> tuple[str, str | None, str | None, list[str]]:
+def _ast_identifiers(tree: ast.AST) -> tuple[set[str], set[str]]:
+    """Collect real identifier names and attribute names from AST (ignoring comments & strings)."""
+    names: set[str] = set()
+    attrs: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            attrs.add(node.attr)
+        elif isinstance(node, ast.alias):
+            names.add((node.asname or node.name).split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                names.add(alias.asname or alias.name)
+    return names, attrs
+
+
+def _detect_operator(tree: ast.Module, _source: str, operator_hint: str | None) -> tuple[str, str | None, str | None, list[str]]:
     funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
     func_name = funcs[0].name if funcs else None
     params = (
@@ -84,8 +101,9 @@ def _detect_operator(tree: ast.Module, source: str, operator_hint: str | None) -
         if funcs
         else []
     )
+    names, attrs = _ast_identifiers(tree)
 
-    if func_name == "sparse_gemm" or operator_hint == "sparse-gemm" or "csr_matrix" in source or ".indptr" in source:
+    if func_name == "sparse_gemm" or operator_hint == "sparse-gemm":
         return "Sparse GEMM", "sparse-gemm", func_name, params
     if func_name == "dense_gemm" or operator_hint == "blocked-gemm":
         return "Blocked GEMM", "blocked-gemm", func_name, params
@@ -93,27 +111,31 @@ def _detect_operator(tree: ast.Module, source: str, operator_hint: str | None) -
         return "Dot product", "dot-product", func_name, params
     if func_name == "layer_norm" or operator_hint == "layer-normalization":
         return "Layer normalization", "layer-normalization", func_name, params
+    if "csr_matrix" in names or "indptr" in attrs:
+        return "Sparse GEMM", "sparse-gemm", func_name, params
     return "Unrecognized numerical operator", None, func_name, params
 
 
-def _detect_data_structures(source: str) -> list[str]:
+def _detect_data_structures(tree: ast.AST) -> list[str]:
+    names, attrs = _ast_identifiers(tree)
     found: list[str] = []
-    checks = [
-        ("csr_matrix", "SciPy CSR sparse matrix"),
-        ("csc_matrix", "SciPy CSC sparse matrix"),
-        ("indptr", "CSR indptr/indices arrays"),
-        ("np.ndarray", "NumPy dense ndarray"),
-        ("np.zeros", "NumPy dense accumulator"),
-        ("np.array", "NumPy array"),
-    ]
-    for token, label in checks:
-        if token in source and label not in found:
-            found.append(label)
+    if "csr_matrix" in names:
+        found.append("SciPy CSR sparse matrix")
+    if "csc_matrix" in names:
+        found.append("SciPy CSC sparse matrix")
+    if "indptr" in attrs or "indices" in attrs:
+        found.append("CSR indptr/indices arrays")
+    if "ndarray" in names or "ndarray" in attrs:
+        found.append("NumPy dense ndarray")
+    if "zeros" in attrs:
+        found.append("NumPy dense accumulator")
+    if "array" in attrs:
+        found.append("NumPy array")
     return found or ["Generic Python objects"]
 
 
-def _complexity_and_memory(op_code: str | None, loop_depth: int, source: str) -> tuple[str, str]:
-    if ".toarray(" in source and op_code == "sparse-gemm":
+def _complexity_and_memory(op_code: str | None, loop_depth: int, attrs: set[str]) -> tuple[str, str]:
+    if "toarray" in attrs and op_code == "sparse-gemm":
         return "O(rows * cols) dense conversion", "Dense materialization (high memory overhead on sparse inputs)"
     if op_code == "sparse-gemm":
         if loop_depth >= 3:
@@ -161,11 +183,12 @@ def analyze_code_static(
         )
 
     op_name, op_code, func_name, params = _detect_operator(tree, source_code, operator_hint)
+    _names, attrs = _ast_identifiers(tree)
     executable = op_code in EXECUTABLE_OPERATORS
     candidate_gen_supported = op_code == "sparse-gemm"
     loop_depth = _max_loop_depth(tree)
-    data_structures = _detect_data_structures(source_code)
-    complexity, memory_pattern = _complexity_and_memory(op_code, loop_depth, source_code)
+    data_structures = _detect_data_structures(tree)
+    complexity, memory_pattern = _complexity_and_memory(op_code, loop_depth, attrs)
 
     findings: list[StaticFinding] = []
     if loop_depth >= 2:
@@ -177,7 +200,7 @@ def analyze_code_static(
                 evidence="Interpreter loop overhead typically dominates numerical work at depth >= 2.",
             )
         )
-    if ".toarray(" in source_code and op_code == "sparse-gemm":
+    if "toarray" in attrs and op_code == "sparse-gemm":
         findings.append(
             StaticFinding(
                 severity="high",
@@ -186,7 +209,7 @@ def analyze_code_static(
                 evidence="Converting sparse CSR matrices to dense arrays can exhaust memory and lose sparsity benefits.",
             )
         )
-    if "np.zeros(" in source_code and op_code == "sparse-gemm":
+    if "zeros" in attrs and op_code == "sparse-gemm":
         findings.append(
             StaticFinding(
                 severity="medium",

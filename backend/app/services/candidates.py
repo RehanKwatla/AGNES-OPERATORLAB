@@ -496,3 +496,55 @@ def get_candidate_detail(db: Session, user: User, candidate_id: UUID) -> Candida
         source_code=artifact.source_code,
         cases=None if ev is None else ev.cases,
     )
+
+
+def get_candidate_batch_intelligence(db: Session, user: User, batch_id: UUID):
+    from app.ai.candidate_intelligence import summarize_batch_intelligence
+
+    batch = db.get(CandidateBatch, batch_id)
+    if batch is None:
+        raise AppError(404, "not_found", "Candidate batch not found.")
+    owned_experiment(db, user.id, batch.experiment_id)
+    artifacts = db.scalars(
+        select(CandidateArtifact).where(CandidateArtifact.batch_id == batch.id).order_by(CandidateArtifact.created_at.asc())
+    ).all()
+    evals = db.scalars(select(CandidateEvaluation).where(CandidateEvaluation.batch_id == batch.id)).all()
+    eval_by_cand = {ev.candidate_id: ev for ev in evals}
+    baseline = latest_source(db, batch.experiment_id, "baseline")
+    baseline_src = (
+        baseline.content
+        if baseline is not None
+        else (batch.sampling_configuration or {}).get("source_code")
+    )
+    cand_dicts = []
+    for a in artifacts:
+        ev = eval_by_cand.get(a.id)
+        cand_dicts.append(
+            {
+                "candidate_id": str(a.id),
+                "source_code": a.source_code,
+                "strategy_note": a.strategy_note,
+                "generation_status": a.generation_status,
+                "validation_status": a.validation_status,
+                "validation_error": a.validation_error,
+                "is_duplicate": a.is_duplicate,
+                "evaluation": None
+                if ev is None
+                else {
+                    "execution_status": ev.execution_status,
+                    "verification_status": ev.verification_status,
+                    "rejection_reason": ev.rejection_reason,
+                    "max_abs_error": ev.max_abs_error,
+                    "speedup": ev.speedup,
+                    "rank": ev.rank,
+                    "candidate_sample_seconds": ev.candidate_sample_seconds,
+                },
+            }
+        )
+    return summarize_batch_intelligence(
+        batch_id=str(batch.id),
+        status=batch.status,
+        candidates=cand_dicts,
+        baseline_source=baseline_src,
+        winner_candidate_id=str(batch.winner_candidate_id) if batch.winner_candidate_id else None,
+    )

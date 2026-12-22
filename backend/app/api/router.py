@@ -27,6 +27,7 @@ from app.services.candidates import (
     CandidateDetailResponse,
     create_candidate_batch,
     get_candidate_batch_detail,
+    get_candidate_batch_intelligence,
     get_candidate_detail,
 )
 from app.services.identity import _sha256
@@ -303,6 +304,15 @@ def candidate_batch(
     db: Session = Depends(db_session),
 ) -> CandidateBatchResponse:
     return get_candidate_batch_detail(db, user, batch_id)
+
+
+@router.get("/candidates/batches/{batch_id}/intelligence")
+def candidate_batch_intelligence(
+    batch_id: UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+) -> dict:
+    return get_candidate_batch_intelligence(db, user, batch_id).model_dump()
 
 
 @router.get("/candidates/{candidate_id}", response_model=CandidateDetailResponse)

@@ -155,6 +155,12 @@ export class AgnesApiClient {
     return validateBatchResponse(raw)
   }
 
+  async getBatchIntelligence(batchId: string): Promise<Record<string, unknown>> {
+    return await this.request<Record<string, unknown>>(
+      `/api/v1/candidates/batches/${encodeURIComponent(batchId)}/intelligence`,
+    )
+  }
+
   async getCandidateDetail(candidateId: string): Promise<CandidateDetail> {
     const raw = await this.request<CandidateDetail>(`/api/v1/candidates/${encodeURIComponent(candidateId)}`)
     if (!raw || typeof raw.candidate_id !== 'string' || typeof raw.source_code !== 'string') {

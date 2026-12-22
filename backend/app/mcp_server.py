@@ -318,6 +318,33 @@ def api_get_candidate_details(candidate_id: str, token: str = "") -> CallToolRes
 
 
 @mcp.tool(
+    title="Get candidate batch intelligence via API",
+    description="Retrieve AST-verified strategy classifications, structural diversity, near-duplicates, benchmark stability, and evidence-backed candidate explanations.",
+)
+def api_get_batch_intelligence(batch_id: str, token: str = "") -> CallToolResult:
+    try:
+        headers = _require_auth_headers(token)
+        response = httpx.get(
+            f"{_configured_api_base()}/api/v1/candidates/batches/{batch_id}/intelligence",
+            headers=headers,
+            timeout=10.0,
+        )
+        payload = response.json()
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=not response.is_success,
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        payload = {"error": str(exc)}
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=True,
+        )
+
+
+@mcp.tool(
     name="open_operatorlab_workbench",
     title="OperatorLab Workbench",
     description="Open the interactive OperatorLab MCP App workbench to browse operators and verify kernels in the sandbox.",
