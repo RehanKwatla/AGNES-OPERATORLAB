@@ -1,0 +1,96 @@
+{
+  "name": "agnes-operatorlab",
+  "displayName": "AGNES OperatorLab",
+  "description": "Verify, benchmark, and optimize numerical kernels in an isolated sandbox directly from VS Code and MCP-compatible IDEs.",
+  "version": "1.0.0",
+  "publisher": "sarthakpatil18",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RehanKwatla/AGNES-OPERATORLAB.git"
+  },
+  "engines": {
+    "vscode": "^1.99.0"
+  },
+  "categories": [
+    "Machine Learning",
+    "Testing",
+    "Other"
+  ],
+  "keywords": [
+    "mcp",
+    "numerical",
+    "benchmark",
+    "verification",
+    "sparse-gemm",
+    "kernel"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "operatorlab.verifyActiveKernel",
+        "title": "OperatorLab: Verify & Benchmark Active Kernel"
+      },
+      {
+        "command": "operatorlab.listOperators",
+        "title": "OperatorLab: List Operators"
+      },
+      {
+        "command": "operatorlab.openWorkbench",
+        "title": "OperatorLab: Open Workbench"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "operatorlab.verifyActiveKernel",
+          "when": "editorLangId == python",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "AGNES OperatorLab",
+      "properties": {
+        "operatorlab.mode": {
+          "type": "string",
+          "enum": [
+            "remote",
+            "local"
+          ],
+          "default": "remote",
+          "description": "Use remote HTTP /mcp + /api/v1 server or local Python backend."
+        },
+        "operatorlab.apiUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8000",
+          "description": "Base URL of the OperatorLab FastAPI server (hosts /api/v1 and /mcp)."
+        },
+        "operatorlab.apiToken": {
+          "type": "string",
+          "default": "",
+          "description": "Optional Bearer token for authenticated OperatorLab API requests."
+        },
+        "operatorlab.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to Python interpreter with OperatorLab backend dependencies installed."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "npm run build && npx @vscode/vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.99.0",
+    "typescript": "^5.7.0"
+  }
+}

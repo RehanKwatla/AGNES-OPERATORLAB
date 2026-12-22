@@ -1,0 +1,13 @@
+{
+  "servers": {
+    "operatorlab": {
+      "type": "stdio",
+      "command": "${workspaceFolder}/backend/.venv/bin/python",
+      "args": ["-m", "app.mcp_server"],
+      "env": {
+        "PYTHONPATH": "${workspaceFolder}/backend",
+        "OPERATORLAB_API_URL": "http://127.0.0.1:8000"
+      }
+    }
+  }
+}
