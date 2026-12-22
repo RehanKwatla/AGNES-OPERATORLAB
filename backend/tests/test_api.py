@@ -70,11 +70,11 @@ def test_experiment_and_real_run(database):
     )
     assert experiment.status_code == 201, experiment.text
     experiment_id = experiment.json()["id"]
-    blocked = next(item for item in api.get("/api/v1/operators").json()["items"] if item["code"] == "blocked-gemm")
+    blocked = next(item for item in api.get("/api/v1/operators").json()["items"] if item["code"] == "batched-gemm")
     refused = api.post(
         "/api/v1/experiments",
         headers=headers,
-        json={"project_id": project_id, "operator_id": blocked["id"], "name": "Blocked", "rows": 4, "cols": 4, "inner_dim": 4},
+        json={"project_id": project_id, "operator_id": blocked["id"], "name": "Batched", "rows": 4, "cols": 4, "inner_dim": 4},
     )
     assert refused.status_code == 201
     assert api.post("/api/v1/runs", headers=headers, json={"experiment_id": refused.json()["id"]}).status_code == 422
