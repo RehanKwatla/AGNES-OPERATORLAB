@@ -73,3 +73,27 @@ def execute_run(run_id: str) -> None:
                 db.commit()
     finally:
         db.close()
+
+
+def execute_candidate_batch(batch_id: str) -> None:
+    from app.models import CandidateBatch
+    from app.services.candidates import run_candidate_batch_pipeline
+
+    db = SessionLocal()
+    try:
+        batch = db.get(CandidateBatch, UUID(batch_id))
+        if batch is None or batch.status not in {"queued", "generating"}:
+            return
+        run_candidate_batch_pipeline(db, batch)
+    except Exception as exc:
+        db.rollback()
+        batch = db.get(CandidateBatch, UUID(batch_id))
+        if batch is not None and batch.status in {"queued", "generating", "verifying"}:
+            batch.status = "failed"
+            batch.error_code = "worker_error"
+            batch.error_message = str(exc)[:500]
+            batch.finished_at = utcnow()
+            batch.updated_at = utcnow()
+            db.commit()
+    finally:
+        db.close()

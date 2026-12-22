@@ -1,0 +1,160 @@
+import json
+from uuid import uuid4
+
+import httpx
+import pytest
+from pydantic import ValidationError
+
+from app.ai.candidate_generator import generate_candidates
+from app.ai.response_parser import normalize_and_hash_source, validate_candidate_ast
+from app.ai.schemas import CandidateGenerationRequest
+from app.config import get_settings
+from app.models.candidate import CandidateEvaluation
+from app.services.candidates import rank_batch_evaluations
+
+BASELINE = "def sparse_gemm(A, B):\n    return A @ B\n"
+
+
+def test_schema_validation_enforces_locked_constraints():
+    req = CandidateGenerationRequest(source_code=BASELINE)
+    assert req.top_p == 0.9
+    assert req.temperature == 0.7
+    assert req.max_tokens == 1024
+    assert req.num_candidates == 5
+
+    with pytest.raises(ValidationError):
+        CandidateGenerationRequest(source_code="   ")
+    with pytest.raises(ValidationError):
+        CandidateGenerationRequest(source_code=BASELINE, top_p=0.0)
+    with pytest.raises(ValidationError):
+        CandidateGenerationRequest(source_code=BASELINE, num_candidates=3)  # type: ignore[arg-type]
+
+
+def test_ast_validation_and_deduplication():
+    ok = validate_candidate_ast("def sparse_gemm(A, B):\n    return A.dot(B)\n")
+    assert ok.valid is True
+    assert ok.status == "valid"
+
+    bad_syn = validate_candidate_ast("def sparse_gemm(A, B)\n    return A @ B\n")
+    assert bad_syn.valid is False
+    assert bad_syn.status == "invalid_syntax"
+
+    bad_sig = validate_candidate_ast("def dense_gemm(A, B):\n    return A @ B\n")
+    assert bad_sig.valid is False
+    assert bad_sig.status == "invalid_signature"
+
+    bad_arity = validate_candidate_ast("def sparse_gemm(A):\n    return A\n")
+    assert bad_arity.valid is False
+    assert bad_arity.status == "invalid_signature"
+
+    _, norm1 = normalize_and_hash_source("def sparse_gemm(A, B):\n    return A @ B\n")
+    _, norm2 = normalize_and_hash_source("def sparse_gemm(A, B):\n    # comment ignored in AST\n    return A @ B\n")
+    assert norm1 == norm2
+
+
+def test_generate_five_candidates_with_duplicates_and_invalid(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "agnes_api_key", "server-key")
+
+    contents = [
+        json.dumps({"source": "def sparse_gemm(A, B):\n    return A @ B\n", "strategy": "matmul"}),
+        json.dumps({"source": "def sparse_gemm(A, B):\n    # same AST\n    return A @ B\n", "strategy": "dup"}),
+        json.dumps({"source": "def sparse_gemm(A, B):\n    return A.dot(B)\n", "strategy": "dot"}),
+        json.dumps({"source": "def wrong_name(A, B):\n    return A @ B\n", "strategy": "bad sig"}),
+        "not-valid-json",
+    ]
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "resp-batch",
+                "model": "agnes-2.5-flash",
+                "choices": [{"index": i, "message": {"content": c}} for i, c in enumerate(contents)],
+                "usage": {"prompt_tokens": 30, "completion_tokens": 80},
+            },
+        )
+
+    req = CandidateGenerationRequest(source_code=BASELINE, instructions="Vectorize CSR product")
+    result = generate_candidates(req, rows=32, cols=32, inner_dim=32, density=0.2, transport=httpx.MockTransport(handler))
+    batch = result.batch
+    assert batch.requested_candidates == 5
+    assert batch.generated_candidates == 4
+    assert batch.failed_candidates == 1
+    assert batch.unique_candidates == 2
+    assert batch.generation_status == "partial"
+
+    c0, c1, c2, c3, c4 = batch.candidates
+    assert c0.validation_status == "valid" and not c0.is_duplicate
+    assert c1.is_duplicate is True and c1.duplicate_of_candidate_id == c0.candidate_id
+    assert c2.validation_status == "valid" and not c2.is_duplicate
+    assert c3.validation_status == "invalid_signature"
+    assert c4.generation_status == "failed" and c4.validation_status == "malformed"
+    assert len(c0.content_sha256) == 64
+
+
+def test_correctness_first_ranking_rejects_faster_incorrect_and_unverified():
+    batch_id = uuid4()
+    c_fast_wrong = CandidateEvaluation(
+        candidate_id=uuid4(),
+        batch_id=batch_id,
+        execution_status="succeeded",
+        verification_status="fail",
+        max_abs_error=0.5,
+        candidate_median_seconds=0.0001,
+        speedup=50.0,
+    )
+    c_timeout = CandidateEvaluation(
+        candidate_id=uuid4(),
+        batch_id=batch_id,
+        execution_status="failed",
+        verification_status="error",
+        rejection_reason="Timed out",
+        candidate_median_seconds=None,
+    )
+    c_pass_slower = CandidateEvaluation(
+        candidate_id=uuid4(),
+        batch_id=batch_id,
+        execution_status="succeeded",
+        verification_status="pass",
+        max_abs_error=1e-12,
+        candidate_median_seconds=0.010,
+        speedup=2.0,
+    )
+    c_pass_faster = CandidateEvaluation(
+        candidate_id=uuid4(),
+        batch_id=batch_id,
+        execution_status="succeeded",
+        verification_status="pass",
+        max_abs_error=1e-11,
+        candidate_median_seconds=0.004,
+        speedup=5.0,
+    )
+
+    winner = rank_batch_evaluations([c_fast_wrong, c_timeout, c_pass_slower, c_pass_faster])
+    assert winner == c_pass_faster.candidate_id
+    assert c_pass_faster.rank == 1
+    assert c_pass_slower.rank == 2
+    assert c_fast_wrong.rank is None
+    assert c_timeout.rank is None
+
+
+def test_ranking_returns_none_when_no_candidate_passes_verification():
+    batch_id = uuid4()
+    c_fail = CandidateEvaluation(
+        candidate_id=uuid4(),
+        batch_id=batch_id,
+        execution_status="succeeded",
+        verification_status="fail",
+        max_abs_error=1.0,
+        candidate_median_seconds=0.001,
+    )
+    c_err = CandidateEvaluation(
+        candidate_id=uuid4(),
+        batch_id=batch_id,
+        execution_status="failed",
+        verification_status="error",
+    )
+    assert rank_batch_evaluations([c_fail, c_err]) is None
+    assert c_fail.rank is None
+    assert c_err.rank is None

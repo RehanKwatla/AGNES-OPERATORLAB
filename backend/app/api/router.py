@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.analyzer import analyze_source
 from app.ai.optimizer import review_source, suggest_candidate
+from app.ai.schemas import CandidateGenerationRequest
 from app.config import get_settings
 from app.core.errors import AppError
 from app.deps import current_user, db_session
@@ -19,6 +20,13 @@ from app.schemas.common import Page
 from app.models import SourceArtifact
 from app.models.base import utcnow
 from app.schemas.experiment import ExperimentCreate, ExperimentListItem, ExperimentResponse, ExperimentUpdate, SourceInput
+from app.services.candidates import (
+    CandidateBatchResponse,
+    CandidateDetailResponse,
+    create_candidate_batch,
+    get_candidate_batch_detail,
+    get_candidate_detail,
+)
 from app.services.identity import _sha256
 from app.schemas.history import ActivityItem, HistoryItem
 from app.schemas.operator import OperatorResponse
@@ -258,6 +266,38 @@ def stored_analysis(experiment_id: UUID, user: User = Depends(current_user), db:
 @router.post("/experiments/{experiment_id}/suggestions")
 def suggestions(experiment_id: UUID, user: User = Depends(current_user), db: Session = Depends(db_session)) -> dict:
     return suggest_candidate(db, user, experiment_id).model_dump()
+
+
+@router.post(
+    "/experiments/{experiment_id}/candidates/generate",
+    response_model=CandidateBatchResponse,
+    status_code=202,
+)
+def generate_candidate_batch(
+    experiment_id: UUID,
+    payload: CandidateGenerationRequest,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+) -> CandidateBatchResponse:
+    return create_candidate_batch(db, user, experiment_id, payload)
+
+
+@router.get("/candidates/batches/{batch_id}", response_model=CandidateBatchResponse)
+def candidate_batch(
+    batch_id: UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+) -> CandidateBatchResponse:
+    return get_candidate_batch_detail(db, user, batch_id)
+
+
+@router.get("/candidates/{candidate_id}", response_model=CandidateDetailResponse)
+def candidate_detail(
+    candidate_id: UUID,
+    user: User = Depends(current_user),
+    db: Session = Depends(db_session),
+) -> CandidateDetailResponse:
+    return get_candidate_detail(db, user, candidate_id)
 
 
 @router.post("/sources/{source_id}/review")

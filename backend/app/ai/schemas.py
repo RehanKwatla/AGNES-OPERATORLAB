@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class Finding(BaseModel):
@@ -37,3 +37,74 @@ class SuggestionResult(BaseModel):
     completion_tokens: int | None = None
     duration_ms: int
     retry_count: int
+
+
+class CandidateGenerationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_code: str = Field(min_length=1, max_length=200_000)
+    function_name: Literal["sparse_gemm"] = "sparse_gemm"
+    language: Literal["Python"] = "Python"
+    instructions: str = Field(default="", max_length=4000)
+    top_p: float = Field(default=0.9, gt=0.0, le=1.0)
+    temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    max_tokens: int = Field(default=1024, ge=64, le=4096)
+    num_candidates: Literal[5] = 5
+
+    @field_validator("source_code")
+    @classmethod
+    def source_non_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("source_code must not be empty.")
+        return value
+
+
+class CandidateValidationResult(BaseModel):
+    valid: bool
+    status: Literal["valid", "invalid_syntax", "invalid_signature", "empty", "malformed"]
+    error: str | None = None
+
+
+class GeneratedCandidate(BaseModel):
+    candidate_id: str
+    source_code: str
+    content_sha256: str
+    normalized_sha256: str | None = None
+    is_duplicate: bool = False
+    duplicate_of_candidate_id: str | None = None
+    generation_status: Literal["succeeded", "failed"]
+    validation_status: Literal["valid", "invalid_syntax", "invalid_signature", "empty", "malformed", "not_validated"]
+    validation_error: str | None = None
+    model: str
+    response_id: str | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    temperature: float
+    top_p: float
+    max_tokens: int
+    strategy_note: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+class CandidateBatch(BaseModel):
+    batch_id: str
+    operator: Literal["sparse-gemm"] = "sparse-gemm"
+    function_name: Literal["sparse_gemm"] = "sparse_gemm"
+    prompt_version: str
+    parent_source_sha256: str
+    requested_candidates: int
+    generated_candidates: int
+    unique_candidates: int
+    failed_candidates: int
+    generation_status: Literal["succeeded", "partial", "failed"]
+    fallback_used: bool = False
+    fallback_reason: str | None = None
+    sampling_configuration: dict
+    candidates: list[GeneratedCandidate] = Field(default_factory=list)
+
+
+class CandidateGenerationResult(BaseModel):
+    batch: CandidateBatch
+    duration_ms: int
+    created_at: str

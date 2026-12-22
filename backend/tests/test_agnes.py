@@ -78,3 +78,86 @@ def test_malformed_and_timeout(monkeypatch):
     with pytest.raises(AppError) as timed:
         call_with_retries(explode, attempts=2)
     assert timed.value.code == "agnes_timeout"
+
+
+def test_sampling_parameters_validation_and_provider_n(monkeypatch):
+    import json
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "agnes_api_key", "server-key")
+
+    with pytest.raises(AppError) as bad_p:
+        agnes_client.generate_completions([{"role": "user", "content": "hi"}], top_p=1.5)
+    assert bad_p.value.code == "invalid_sampling_params"
+
+    captured_payloads = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        captured_payloads.append(body)
+        return httpx.Response(
+            200,
+            json={
+                "id": "resp-multi",
+                "model": "agnes-2.5-flash",
+                "choices": [
+                    {"index": i, "message": {"content": f'{{"source": "def sparse_gemm(A, B):\\n    return A @ B  # {i}"}}'}}
+                    for i in range(5)
+                ],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 50},
+            },
+        )
+
+    res = agnes_client.generate_completions(
+        [{"role": "user", "content": "optimize"}],
+        temperature=0.7,
+        top_p=0.9,
+        max_tokens=1024,
+        n=5,
+        transport=httpx.MockTransport(handler),
+    )
+    assert res.fallback_used is False
+    assert len(res.records) == 1
+    assert len(res.records[0].choices) == 5
+    assert captured_payloads[0]["top_p"] == 0.9
+    assert captured_payloads[0]["temperature"] == 0.7
+    assert captured_payloads[0]["max_tokens"] == 1024
+    assert captured_payloads[0]["n"] == 5
+
+
+def test_unsupported_n_triggers_controlled_fallback_with_partial_failure(monkeypatch):
+    import json
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "agnes_api_key", "server-key")
+    monkeypatch.setattr("app.ai.error_handler.time.sleep", lambda *_args, **_kwargs: None)
+    calls = {"fallback": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        if "n" in body:
+            return httpx.Response(400, json={"error": {"message": "Unsupported parameter: n"}})
+        calls["fallback"] += 1
+        if calls["fallback"] == 3:
+            return httpx.Response(400, json={"error": "bad request on candidate 3"})
+        return httpx.Response(
+            200,
+            json={
+                "id": f"resp-{calls['fallback']}",
+                "model": "agnes-2.5-flash",
+                "choices": [{"message": {"content": '{"source": "def sparse_gemm(A, B):\\n    return A @ B"}'}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 12},
+            },
+        )
+
+    res = agnes_client.generate_completions(
+        [{"role": "user", "content": "optimize"}],
+        n=5,
+        transport=httpx.MockTransport(handler),
+    )
+    assert res.fallback_used is True
+    assert len(res.records) == 5
+    succeeded = [r for r in res.records if r.error_code is None]
+    failed = [r for r in res.records if r.error_code is not None]
+    assert len(succeeded) == 4
+    assert len(failed) == 1
