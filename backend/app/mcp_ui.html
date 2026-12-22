@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OperatorLab MCP Workbench</title>
+  <style>
+    :root {
+      --bg: var(--color-background-primary, #0b0d14);
+      --panel: var(--color-background-secondary, #131722);
+      --border: var(--color-border-primary, #252b3b);
+      --text: var(--color-text-primary, #e7ecf5);
+      --muted: var(--color-text-secondary, #8d99ae);
+      --accent: #3b5bfd;
+      --good: #18a96b;
+      --bad: #e05260;
+      --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+      --sans: system-ui, -apple-system, Segoe UI, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 14px; font-family: var(--sans); background: var(--bg); color: var(--text); font-size: 13px; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; }
+    h1 { margin: 0; font-size: 15px; letter-spacing: 0.2px; }
+    .badge { font: 11px var(--mono); padding: 3px 8px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+    @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 10px; }
+    label { display: block; font: 11px var(--mono); color: var(--muted); margin-bottom: 4px; }
+    select, input, textarea { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; font-family: var(--mono); font-size: 12px; }
+    textarea { min-height: 110px; resize: vertical; }
+    .row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+    .actions { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+    button { background: var(--accent); color: #fff; border: 0; border-radius: 4px; padding: 7px 12px; font-weight: 600; font-size: 12px; cursor: pointer; }
+    button:disabled { opacity: 0.55; cursor: default; }
+    .status-pass { color: var(--good); font-weight: 700; }
+    .status-fail { color: var(--bad); font-weight: 700; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    th { font: 10px var(--mono); color: var(--muted); text-transform: uppercase; }
+    .mono { font-family: var(--mono); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AGNES OperatorLab · MCP Workbench</h1>
+    <span class="badge" id="conn-badge">INITIALIZING</span>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <label for="op-select">Operator</label>
+      <select id="op-select">
+        <option value="sparse-gemm">Sparse GEMM (CSR)</option>
+        <option value="blocked-gemm">Blocked GEMM (Dense)</option>
+      </select>
+      <div class="row">
+        <div><label for="rows">Rows</label><input id="rows" type="number" value="32" min="1" max="512" /></div>
+        <div><label for="cols">Cols</label><input id="cols" type="number" value="32" min="1" max="512" /></div>
+        <div><label for="inner">Inner</label><input id="inner" type="number" value="32" min="1" max="512" /></div>
+        <div><label for="density">Density</label><input id="density" type="number" value="0.25" step="0.05" min="0.01" max="1" /></div>
+      </div>
+      <div class="actions">
+        <button id="run-btn" type="button">Run &amp; Verify in Sandbox</button>
+        <span class="mono" id="run-status"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <label for="cand-src">Candidate Kernel (Python)</label>
+      <textarea id="cand-src" spellcheck="false">def sparse_gemm(A, B):
+    return A @ B
+</textarea>
+    </div>
+  </div>
+
+  <div class="card" id="result-card" style="display:none; margin-bottom:12px;">
+    <table>
+      <thead><tr><th>Execution</th><th>Verification</th><th>Max Abs Error</th><th>Baseline</th><th>Candidate</th><th>Speedup</th></tr></thead>
+      <tbody id="result-body"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <label>Operator Catalog</label>
+    <table>
+      <thead><tr><th>Code</th><th>Name</th><th>Category</th><th>Complexity</th><th>Status</th></tr></thead>
+      <tbody id="catalog-body"></tbody>
+    </table>
+  </div>
+
+  <script>
+    const pending = new Map();
+    let nextId = 1;
+    function rpc(method, params) {
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+      });
+    }
+    function notify(method, params) {
+      window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
+    }
+    window.addEventListener('message', (event) => {
+      const msg = event.data;
+      if (!msg || msg.jsonrpc !== '2.0') return;
+      if (msg.id && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message || 'RPC error'));
+        else resolve(msg.result);
+        return;
+      }
+      if (msg.method === 'ui/notifications/tool-result' && msg.params?.structuredContent) {
+        renderInitial(msg.params.structuredContent);
+      }
+    });
+
+    const opSelect = document.getElementById('op-select');
+    const candSrc = document.getElementById('cand-src');
+    const runBtn = document.getElementById('run-btn');
+    const runStatus = document.getElementById('run-status');
+
+    opSelect.addEventListener('change', () => {
+      if (opSelect.value === 'blocked-gemm') {
+        candSrc.value = 'def dense_gemm(A, B):\n    return A @ B\n';
+      } else {
+        candSrc.value = 'def sparse_gemm(A, B):\n    return A @ B\n';
+      }
+    });
+
+    function renderInitial(data) {
+      const tbody = document.getElementById('catalog-body');
+      if (Array.isArray(data.operators)) {
+        tbody.innerHTML = data.operators.map((op) =>
+          `<tr><td class="mono">${op.code}</td><td>${op.name}</td><td>${op.category}</td><td class="mono">${op.complexity}</td><td>${op.executable ? '<span class="status-pass">executable</span>' : 'catalog-only'}</td></tr>`
+        ).join('');
+      }
+      if (data.selected_operator) opSelect.value = data.selected_operator;
+    }
+
+    function renderRun(data) {
+      const card = document.getElementById('result-card');
+      const body = document.getElementById('result-body');
+      card.style.display = 'block';
+      const vClass = data.verification_status === 'pass' ? 'status-pass' : 'status-fail';
+      const fmtMs = (s) => s == null ? '—' : `${(s * 1000).toFixed(3)} ms`;
+      const fmtSpeed = (v) => v == null ? '—' : `${Number(v).toFixed(3)}×`;
+      body.innerHTML = `<tr>
+        <td class="mono">${data.execution_status}</td>
+        <td class="mono ${vClass}">${data.verification_status}</td>
+        <td class="mono">${data.max_absolute_error ?? '—'}</td>
+        <td class="mono">${fmtMs(data.baseline_median_seconds)}</td>
+        <td class="mono">${fmtMs(data.candidate_median_seconds)}</td>
+        <td class="mono">${fmtSpeed(data.speedup)}</td>
+      </tr>`;
+    }
+
+    runBtn.addEventListener('click', async () => {
+      runBtn.disabled = true;
+      runStatus.textContent = 'Running in isolated subprocess…';
+      try {
+        const baseline = opSelect.value === 'blocked-gemm'
+          ? 'import numpy as np\ndef dense_gemm(A, B):\n    rows, shared = A.shape\n    cols = B.shape[1]\n    out = np.zeros((rows, cols), dtype=np.result_type(A.dtype, B.dtype))\n    for i in range(rows):\n        for p in range(shared):\n            out[i, :] += A[i, p] * B[p, :]\n    return out\n'
+          : 'def sparse_gemm(A, B):\n    rows, _ = A.shape\n    cols = B.shape[1]\n    import numpy as np\n    from scipy.sparse import csr_matrix\n    out = np.zeros((rows, cols), dtype=np.float64)\n    for i in range(rows):\n        for idx in range(A.indptr[i], A.indptr[i + 1]):\n            k = A.indices[idx]\n            a_val = A.data[idx]\n            for j_idx in range(B.indptr[k], B.indptr[k + 1]):\n                out[i, B.indices[j_idx]] += a_val * B.data[j_idx]\n    return csr_matrix(out)\n';
+        const res = await rpc('tools/call', {
+          name: 'verify_and_benchmark_kernel',
+          arguments: {
+            operator: opSelect.value,
+            baseline_source: baseline,
+            candidate_source: candSrc.value,
+            rows: Number(document.getElementById('rows').value || 32),
+            cols: Number(document.getElementById('cols').value || 32),
+            inner: Number(document.getElementById('inner').value || 32),
+            density: Number(document.getElementById('density').value || 0.25),
+            samples: 2,
+            warmup: 1,
+          }
+        });
+        if (res?.structuredContent) renderRun(res.structuredContent);
+        runStatus.textContent = 'Done';
+      } catch (err) {
+        runStatus.textContent = err.message || 'Run failed';
+      } finally {
+        runBtn.disabled = false;
+      }
+    });
+
+    (async () => {
+      try {
+        await rpc('ui/initialize', {
+          protocolVersion: '2026-01-26',
+          capabilities: {},
+          clientInfo: { name: 'operatorlab-workbench', version: '1.0.0' }
+        });
+        notify('ui/notifications/initialized', {});
+        document.getElementById('conn-badge').textContent = 'CONNECTED';
+        const listRes = await rpc('tools/call', { name: 'list_operators', arguments: {} });
+        if (listRes?.structuredContent) renderInitial(listRes.structuredContent);
+      } catch {
+        document.getElementById('conn-badge').textContent = 'STANDALONE';
+      }
+    })();
+  </script>
+</body>
+</html>
