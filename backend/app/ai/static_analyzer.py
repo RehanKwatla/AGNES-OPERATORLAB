@@ -184,8 +184,10 @@ def analyze_code_static(
 
     op_name, op_code, func_name, params = _detect_operator(tree, source_code, operator_hint)
     _names, attrs = _ast_identifiers(tree)
+    from app.core.capabilities import generation_supported_operators
+
     executable = op_code in EXECUTABLE_OPERATORS
-    candidate_gen_supported = op_code == "sparse-gemm"
+    candidate_gen_supported = op_code in generation_supported_operators()
     loop_depth = _max_loop_depth(tree)
     data_structures = _detect_data_structures(tree)
     complexity, memory_pattern = _complexity_and_memory(op_code, loop_depth, attrs)

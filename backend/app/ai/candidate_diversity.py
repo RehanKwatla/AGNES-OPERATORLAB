@@ -53,6 +53,7 @@ def ast_similarity(source_a: str, source_b: str) -> float:
 def analyze_batch_diversity(
     candidates: list[dict],
     *,
+    operator_code: str = "sparse-gemm",
     near_duplicate_threshold: float = 0.90,
 ) -> BatchDiversityReport:
     """Analyze true AST-level diversity and strategy coverage across a candidate batch."""
@@ -68,7 +69,7 @@ def analyze_batch_diversity(
 
     coverage: Counter[str] = Counter()
     for c in valid_unique:
-        cls = classify_candidate_strategy(c["source_code"], c.get("strategy_note"))
+        cls = classify_candidate_strategy(c["source_code"], c.get("strategy_note"), operator_code=operator_code)
         coverage[cls.category] += 1
 
     near_pairs: list[NearDuplicatePair] = []

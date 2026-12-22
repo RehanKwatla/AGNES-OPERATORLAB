@@ -101,17 +101,18 @@ def summarize_batch_intelligence(
     batch_id: str,
     status: str,
     candidates: list[dict],
+    operator_code: str = "sparse-gemm",
     baseline_source: str | None = None,
     winner_candidate_id: str | None = None,
 ) -> BatchIntelligenceReport:
     """Build an evidence-backed intelligence report for a candidate batch."""
-    diversity = analyze_batch_diversity(candidates)
+    diversity = analyze_batch_diversity(candidates, operator_code=operator_code)
     items: list[CandidateIntelligenceItem] = []
 
     for c in candidates:
         cand_id = str(c.get("candidate_id", ""))
         src = str(c.get("source_code") or "")
-        strategy = classify_candidate_strategy(src, c.get("strategy_note"))
+        strategy = classify_candidate_strategy(src, c.get("strategy_note"), operator_code=operator_code)
         added, removed = _diff_counts(baseline_source, src) if src else (0, 0)
         ev = c.get("evaluation") or {}
         exec_status = str(ev.get("execution_status") or "not_run")

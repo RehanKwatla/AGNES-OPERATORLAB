@@ -45,7 +45,7 @@ export interface TokenResponse {
 
 export interface CandidateGenerationRequest {
   source_code: string
-  function_name: 'sparse_gemm'
+  function_name: 'sparse_gemm' | 'dot_product'
   language: 'Python'
   instructions?: string
   top_p?: number

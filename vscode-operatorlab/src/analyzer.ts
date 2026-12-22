@@ -55,7 +55,9 @@ export function analyzeLocalSelection(source: string): LocalAnalysisResult {
             : 'Unrecognized numerical kernel'
 
   const executable = operatorCode !== null
-  const compatibleWithBackend = hasSparseHints && functionName === 'sparse_gemm' && parameters.length === 2
+  const compatibleWithBackend =
+    (hasSparseHints && functionName === 'sparse_gemm' && parameters.length === 2) ||
+    (operatorCode === 'dot-product' && functionName === 'dot_product' && parameters.length === 2)
 
   const bottlenecks: string[] = []
   const opportunities: string[] = []

@@ -297,36 +297,42 @@ export function activate(context: vscode.ExtensionContext) {
       try {
         const client = makeClient()
         const experiments = await client.listExperiments()
-        const sparseExps = experiments.filter(e => e.operator_code === 'sparse-gemm')
-        if (sparseExps.length === 0) {
-          vscode.window.showWarningMessage('No Sparse GEMM experiments found. Create one in the AGNES dashboard first.')
+        const supportedExps = experiments.filter(
+          e => e.operator_code === currentAnalysis?.operatorCode && ['sparse-gemm', 'dot-product'].includes(e.operator_code),
+        )
+        if (supportedExps.length === 0) {
+          vscode.window.showWarningMessage(
+            `No ${currentAnalysis.detectedOperator} experiments found. Create one in the AGNES dashboard first.`,
+          )
           return
         }
+        const targetFn: 'sparse_gemm' | 'dot_product' =
+          currentAnalysis.operatorCode === 'dot-product' ? 'dot_product' : 'sparse_gemm'
         const pick = await vscode.window.showQuickPick(
-          sparseExps.map(e => ({
+          supportedExps.map(e => ({
             label: e.name,
-            description: `${e.rows}x${e.cols} · density=${e.density ?? '—'} · ${e.status}`,
+            description: `${e.operator_code} · ${e.rows}x${e.cols} · ${e.status}`,
             experimentId: e.id,
           })),
-          { placeHolder: 'Select Sparse GEMM experiment for 5-candidate Nucleus Sampling' },
+          { placeHolder: `Select ${currentAnalysis.detectedOperator} experiment for 5-candidate Nucleus Sampling` },
         )
         if (!pick) return
 
         const instructions =
           (await vscode.window.showInputBox({
             prompt: 'Optional optimization instructions for AGNES',
-            value: 'Optimize CSR Sparse GEMM runtime while preserving numerical equivalence.',
+            value: `Optimize ${currentAnalysis.detectedOperator} runtime while preserving numerical equivalence.`,
           })) ?? ''
 
         await vscode.window.withProgress(
           {
             location: vscode.ProgressLocation.Notification,
-            title: 'AGNES: Generating & verifying 5 Sparse GEMM candidates...',
+            title: `AGNES: Generating & verifying 5 ${currentAnalysis.detectedOperator} candidates...`,
           },
           async () => {
             currentBatch = await client.generateCandidates(pick.experimentId, {
               source_code: source,
-              function_name: 'sparse_gemm',
+              function_name: targetFn,
               language: 'Python',
               instructions,
               top_p: 0.9,

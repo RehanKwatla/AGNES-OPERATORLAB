@@ -220,12 +220,13 @@ def api_compare_runs(left_run_id: str, right_run_id: str, token: str = "") -> Ca
 
 @mcp.tool(
     title="Generate Nucleus Sampling candidates via API",
-    description="Trigger multi-candidate Top-p code generation and sandbox verification for a Sparse GEMM experiment on the OperatorLab backend.",
+    description="Trigger multi-candidate Top-p code generation and sandbox verification for a supported experiment (sparse-gemm or dot-product) on the OperatorLab backend.",
 )
 def api_generate_candidates(
     experiment_id: str,
     source_code: str,
     instructions: str = "",
+    function_name: str = "sparse_gemm",
     top_p: float = 0.9,
     temperature: float = 0.7,
     max_tokens: int = 1024,
@@ -237,7 +238,7 @@ def api_generate_candidates(
             f"{_configured_api_base()}/api/v1/experiments/{experiment_id}/candidates/generate",
             json={
                 "source_code": source_code,
-                "function_name": "sparse_gemm",
+                "function_name": function_name,
                 "language": "Python",
                 "instructions": instructions,
                 "top_p": top_p,

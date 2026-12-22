@@ -5,7 +5,12 @@ from datetime import datetime, timezone
 import httpx
 
 from app.ai.agnes_client import generate_completions
-from app.ai.prompt_builder import GENERATION_PROMPT_VERSION, candidate_generation_messages
+from app.ai.prompt_builder import (
+    DOT_PRODUCT_PROMPT_VERSION,
+    GENERATION_PROMPT_VERSION,
+    candidate_generation_messages,
+    dot_product_generation_messages,
+)
 from app.ai.response_parser import (
     choice_text,
     extract_candidate_payload,
@@ -19,11 +24,14 @@ from app.ai.schemas import (
     GeneratedCandidate,
 )
 from app.config import get_settings
+from app.core.capabilities import get_capability
+from app.core.errors import AppError
 
 
 def generate_candidates(
     request: CandidateGenerationRequest,
     *,
+    operator: str = "sparse-gemm",
     rows: int | None = None,
     cols: int | None = None,
     inner_dim: int | None = None,
@@ -32,19 +40,36 @@ def generate_candidates(
     batch_id: str | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> CandidateGenerationResult:
-    """Generate, validate, and deduplicate Sparse GEMM candidates via Nucleus Sampling."""
+    """Generate, validate, and deduplicate candidates via Nucleus Sampling."""
+    capability = get_capability(operator)
+    if not capability.candidate_generation_supported:
+        raise AppError(
+            422,
+            "unsupported_operator",
+            f"Candidate generation is not enabled for '{operator}'.",
+        )
     started = datetime.now(timezone.utc)
     resolved_batch_id = batch_id or str(uuid.uuid4())
     parent_sha256 = hashlib.sha256(request.source_code.encode("utf-8")).hexdigest()
-    messages = candidate_generation_messages(
-        source=request.source_code,
-        instructions=request.instructions,
-        rows=rows,
-        cols=cols,
-        inner_dim=inner_dim,
-        density=density,
-        dtype=dtype,
-    )
+    if operator == "dot-product":
+        prompt_version = DOT_PRODUCT_PROMPT_VERSION
+        messages = dot_product_generation_messages(
+            source=request.source_code,
+            instructions=request.instructions,
+            rows=rows,
+            dtype=dtype,
+        )
+    else:
+        prompt_version = GENERATION_PROMPT_VERSION
+        messages = candidate_generation_messages(
+            source=request.source_code,
+            instructions=request.instructions,
+            rows=rows,
+            cols=cols,
+            inner_dim=inner_dim,
+            density=density,
+            dtype=dtype,
+        )
 
     multi = generate_completions(
         messages,
@@ -120,7 +145,11 @@ def generate_candidates(
                 continue
 
             raw_sha, norm_sha = normalize_and_hash_source(source_code)
-            validation = validate_candidate_ast(source_code, expected_name="sparse_gemm", expected_args=2)
+            validation = validate_candidate_ast(
+                source_code,
+                expected_name=capability.entry_point,
+                expected_args=capability.expected_args,
+            )
             duplicate_of: str | None = None
             is_duplicate = False
             if validation.valid:
@@ -168,9 +197,9 @@ def generate_candidates(
 
     batch = CandidateBatch(
         batch_id=resolved_batch_id,
-        operator="sparse-gemm",
-        function_name="sparse_gemm",
-        prompt_version=GENERATION_PROMPT_VERSION,
+        operator=operator,  # type: ignore[arg-type]
+        function_name=capability.entry_point,  # type: ignore[arg-type]
+        prompt_version=prompt_version,
         parent_source_sha256=parent_sha256,
         requested_candidates=request.num_candidates,
         generated_candidates=generated_count,

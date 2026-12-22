@@ -10,6 +10,11 @@ StrategyCategory = Literal[
     "memory_locality_blocking",
     "reduced_allocations",
     "vectorized_accumulation",
+    "dot_numpy_blas",
+    "dot_vectorized_sum",
+    "dot_scalar_loop",
+    "dot_builtin_sum",
+    "dot_compensated_or_blocked",
     "hybrid_or_custom",
 ]
 
@@ -44,6 +49,31 @@ STRATEGY_TAXONOMY: dict[StrategyCategory, dict[str, str]] = {
         "description": "Uses vectorized NumPy operations (e.g., `np.add.at`, `np.bincount`, slice scaling).",
         "trade_offs": "Faster than scalar Python loops; temporary arrays can increase memory footprint.",
     },
+    "dot_numpy_blas": {
+        "name": "Compiled BLAS Dot Product",
+        "description": "Delegates dot product directly to `np.dot`, `a @ b`, `np.inner`, or `np.vdot`.",
+        "trade_offs": "Very low overhead and SIMD/BLAS acceleration; minimal custom fusion flexibility.",
+    },
+    "dot_vectorized_sum": {
+        "name": "Vectorized Elementwise Sum / Einsum",
+        "description": "Computes dot product using `np.sum(a * b)` or `np.einsum`.",
+        "trade_offs": "Concise vectorized code; `a * b` may allocate a temporary array of length n.",
+    },
+    "dot_scalar_loop": {
+        "name": "Scalar Python Loop Accumulation",
+        "description": "Iterates element-by-element in a Python loop to accumulate products.",
+        "trade_offs": "Transparent and zero temp arrays, but typically slower due to interpreter overhead.",
+    },
+    "dot_builtin_sum": {
+        "name": "Built-in Python sum() Reduction",
+        "description": "Uses Python's built-in `sum(...)` over elementwise products or `zip`/`map`.",
+        "trade_offs": "Avoids explicit loop mutation; still slower than compiled NumPy BLAS on large vectors.",
+    },
+    "dot_compensated_or_blocked": {
+        "name": "Compensated / Chunked Accumulation",
+        "description": "Uses chunked/blocked slicing or Kahan-style compensation for numerical stability or locality.",
+        "trade_offs": "Improves accuracy or cache behavior at the cost of extra instructions.",
+    },
     "hybrid_or_custom": {
         "name": "Hybrid / Custom Strategy",
         "description": "Custom implementation that does not clearly match a single canonical Sparse GEMM category.",
@@ -72,8 +102,12 @@ def _max_loop_depth(node: ast.AST, depth: int = 0) -> int:
     return best
 
 
-def classify_candidate_strategy(source_code: str, claimed_note: str | None = None) -> StrategyClassification:
-    """Classify a Sparse GEMM candidate using AST structure rather than trusting LLM claims."""
+def classify_candidate_strategy(
+    source_code: str,
+    claimed_note: str | None = None,
+    operator_code: str = "sparse-gemm",
+) -> StrategyClassification:
+    """Classify a candidate using AST structure rather than trusting LLM claims."""
     try:
         tree = ast.parse(source_code)
     except SyntaxError:
@@ -115,6 +149,48 @@ def classify_candidate_strategy(source_code: str, claimed_note: str | None = Non
         signals.append("buffer_allocation")
     if loop_depth >= 2:
         signals.append(f"nested_loops_depth_{loop_depth}")
+
+    if operator_code == "dot-product":
+        id_str = " ".join(names).lower()
+        if any(k in id_str for k in ("kahan", "comp", "chunk", "block")):
+            category = "dot_compensated_or_blocked"
+            signals.append("compensated_or_chunked_identifiers")
+        elif (has_matmul or "dot" in attrs or "inner" in attrs or "vdot" in attrs) and loop_depth == 0:
+            category = "dot_numpy_blas"
+        elif "einsum" in attrs or ("sum" in attrs and "multiply" in attrs) or ("sum" in attrs and loop_depth == 0):
+            category = "dot_vectorized_sum"
+            signals.append("vectorized_sum_or_einsum")
+        elif "sum" in names and loop_depth == 0:
+            category = "dot_builtin_sum"
+            signals.append("builtin_sum_call")
+        elif loop_depth >= 1:
+            category = "dot_scalar_loop"
+            signals.append(f"scalar_loop_depth_{loop_depth}")
+        else:
+            category = "hybrid_or_custom"
+        claim_matches = None
+        if claimed_note:
+            low = claimed_note.lower()
+            if category == "dot_numpy_blas":
+                claim_matches = any(k in low for k in ("dot", "blas", "matmul", "inner", "vdot"))
+            elif category == "dot_vectorized_sum":
+                claim_matches = any(k in low for k in ("sum", "einsum", "vector", "multiply"))
+            elif category == "dot_scalar_loop":
+                claim_matches = any(k in low for k in ("loop", "scalar", "iter"))
+            elif category == "dot_builtin_sum":
+                claim_matches = any(k in low for k in ("sum", "zip", "map", "builtin"))
+            else:
+                claim_matches = True
+        meta = STRATEGY_TAXONOMY[category]
+        return StrategyClassification(
+            category=category,
+            name=meta["name"],
+            description=meta["description"],
+            trade_offs=meta["trade_offs"],
+            ast_signals=signals or ["no_specific_signals"],
+            claimed_note=claimed_note,
+            claim_matches_ast=claim_matches,
+        )
 
     if (has_matmul or "dot" in attrs) and loop_depth == 0:
         category: StrategyCategory = "csr_direct_dispatch"
