@@ -127,12 +127,75 @@ export interface CandidateBatchResponse {
 
 export interface LocalAnalysisResult {
   detectedOperator: string
+  operatorCode?: string | null
+  executable?: boolean
   compatibleWithBackend: boolean
   functionName: string | null
   parameters: string[]
   bottlenecks: string[]
   opportunities: string[]
   summary: string
+}
+
+export interface IntelligentAnalysisRequest {
+  source_code: string
+  operator_hint?: string | null
+  rows?: number | null
+  cols?: number | null
+  inner_dim?: number | null
+  density?: number | null
+  use_ai?: boolean
+}
+
+export interface IntelligentAnalysisResponse {
+  static: {
+    detected_operator: string
+    operator_code: string | null
+    executable: boolean
+    candidate_generation_supported: boolean
+    function_name: string | null
+    parameters: string[]
+    data_structures: string[]
+    loop_nesting_depth: number
+    complexity_estimate: string
+    memory_pattern: string
+    findings: Array<{ severity: string; category: string; title: string; evidence: string; measured: false }>
+    recommended_strategies: Array<{ id: string; name: string; category: string; rationale: string; trade_offs: string }>
+    suggested_experiment: {
+      operator_code: string | null
+      rows: number
+      cols: number
+      inner_dim: number
+      density: number | null
+      dtype: string
+      atol: number
+    } | null
+  }
+  ai_status: 'completed' | 'skipped' | 'unavailable' | 'malformed'
+  ai_summary: string | null
+  bottleneck_analysis: string[]
+  optimization_recommendations: string[]
+  trade_offs: string[]
+  uncertainty_note: string | null
+  model: string | null
+  prompt_version: string | null
+  measured: false
+  duration_ms: number
+}
+
+export interface ExperimentCreateRequest {
+  project_id: string
+  operator_id: string
+  name: string
+  language?: string
+  rows: number
+  cols: number
+  inner_dim: number
+  density?: number | null
+  seed?: number
+  dtype?: 'float64'
+  atol?: number
+  source?: { filename: string; content: string; origin?: 'editor' | 'upload' }
 }
 
 export class ApiError extends Error {

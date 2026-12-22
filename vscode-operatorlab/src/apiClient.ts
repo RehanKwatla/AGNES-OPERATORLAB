@@ -5,7 +5,10 @@ import {
   type CandidateBatchResponse,
   type CandidateDetail,
   type CandidateGenerationRequest,
+  type ExperimentCreateRequest,
   type ExperimentItem,
+  type IntelligentAnalysisRequest,
+  type IntelligentAnalysisResponse,
   type OperatorItem,
   type ProjectItem,
   type TokenResponse,
@@ -164,6 +167,20 @@ export class AgnesApiClient {
     return await this.request<{ id: string; status: string }>('/api/v1/runs', {
       method: 'POST',
       body: { experiment_id: experimentId },
+    })
+  }
+
+  async analyzeCode(payload: IntelligentAnalysisRequest): Promise<IntelligentAnalysisResponse> {
+    return await this.request<IntelligentAnalysisResponse>('/api/v1/analysis/code', {
+      method: 'POST',
+      body: payload,
+    })
+  }
+
+  async createExperiment(payload: ExperimentCreateRequest): Promise<ExperimentItem> {
+    return await this.request<ExperimentItem>('/api/v1/experiments', {
+      method: 'POST',
+      body: payload,
     })
   }
 }

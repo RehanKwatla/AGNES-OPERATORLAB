@@ -7,6 +7,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.ai.analyzer import analyze_source
+from app.ai.analysis_schemas import IntelligentAnalysisRequest, IntelligentAnalysisResponse
+from app.ai.intelligent_analyzer import analyze_code_intelligent
 from app.ai.optimizer import review_source, suggest_candidate
 from app.ai.schemas import CandidateGenerationRequest
 from app.config import get_settings
@@ -267,6 +269,16 @@ def stored_analysis(experiment_id: UUID, user: User = Depends(current_user), db:
 @router.post("/experiments/{experiment_id}/suggestions")
 def suggestions(experiment_id: UUID, user: User = Depends(current_user), db: Session = Depends(db_session)) -> dict:
     return suggest_candidate(db, user, experiment_id).model_dump()
+
+
+@router.post("/analysis/code", response_model=IntelligentAnalysisResponse)
+def analyze_code_endpoint(
+    payload: IntelligentAnalysisRequest,
+    user: User = Depends(current_user),
+) -> IntelligentAnalysisResponse:
+    if payload.use_ai:
+        _limit_candidate_generation(f"analysis:{user.id}", max_requests=30, window_seconds=600)
+    return analyze_code_intelligent(payload)
 
 
 @router.post(

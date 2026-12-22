@@ -45,6 +45,18 @@
         "title": "AGNES: Analyze Current File"
       },
       {
+        "command": "operatorlab.explainBottleneck",
+        "title": "AGNES: Explain Performance Bottleneck"
+      },
+      {
+        "command": "operatorlab.suggestOptimization",
+        "title": "AGNES: Suggest Optimization"
+      },
+      {
+        "command": "operatorlab.generateExperiment",
+        "title": "AGNES: Generate Optimization Experiment"
+      },
+      {
         "command": "operatorlab.generateCandidates",
         "title": "AGNES: Generate Optimization Candidates"
       },
@@ -77,6 +89,21 @@
           "group": "navigation"
         },
         {
+          "command": "operatorlab.explainBottleneck",
+          "when": "editorLangId == python",
+          "group": "navigation"
+        },
+        {
+          "command": "operatorlab.suggestOptimization",
+          "when": "editorLangId == python",
+          "group": "navigation"
+        },
+        {
+          "command": "operatorlab.generateExperiment",
+          "when": "editorLangId == python",
+          "group": "navigation"
+        },
+        {
           "command": "operatorlab.generateCandidates",
           "when": "editorLangId == python",
           "group": "navigation"
@@ -97,7 +124,7 @@
   "scripts": {
     "build": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "test": "npm run build && node --test dist/test/extension.test.js",
+    "test": "npm run build && node --test dist/test/extension.test.js dist/test/integration.test.js dist/test/phase2.test.js",
     "package": "npm run build && npx @vscode/vsce package"
   },
   "devDependencies": {
