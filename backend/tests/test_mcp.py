@@ -42,6 +42,19 @@ def test_mcp_verify_and_benchmark_kernel_dense_and_catalog_rejection():
     assert passed.structured_content["verification_status"] == "pass"
     assert passed.structured_content["max_absolute_error"] <= 1e-6
 
+    tree = verify_and_benchmark_kernel(
+        operator="tree-reduction",
+        candidate_source="import numpy as np\ndef tree_reduction(values, _unused=None):\n    return np.asarray(np.sum(values))\n",
+        rows=16,
+        cols=16,
+        inner=16,
+        samples=1,
+        warmup=0,
+    )
+    assert tree.is_error is False
+    assert tree.structured_content["execution_status"] == "succeeded"
+    assert tree.structured_content["verification_status"] == "pass"
+
 
 def test_mcp_legacy_tools_reject_api_url_and_use_configured_base(monkeypatch):
     import inspect

@@ -7,7 +7,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent
 
 from app.core.catalog import OPERATORS
-from app.engine.operators.dense_matmul import BASELINE_SOURCE as DENSE_BASELINE
+from app.engine.operators.registry import get_operator
 from app.engine.operators.sparse_matmul import BASELINE_SOURCE as SPARSE_BASELINE
 from app.engine.runner import run_operator
 
@@ -58,18 +58,19 @@ def verify_and_benchmark_kernel(
     samples: int = 3,
     warmup: int = 1,
 ) -> CallToolResult:
-    if operator not in {"sparse-gemm", "blocked-gemm"}:
+    executable_codes = {str(op["code"]) for op in OPERATORS if bool(op["executable"])}
+    if operator not in executable_codes:
         payload = {
             "execution_status": "rejected",
             "verification_status": "not_run",
-            "rejection_reason": f"Operator '{operator}' is catalog-only. Executable operators: sparse-gemm, blocked-gemm.",
+            "rejection_reason": f"Operator '{operator}' is catalog-only. Executable operators: {', '.join(sorted(executable_codes))}.",
         }
         return CallToolResult(
             content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
             structuredContent=payload,
             isError=True,
         )
-    resolved_baseline = baseline_source.strip() or (DENSE_BASELINE if operator == "blocked-gemm" else SPARSE_BASELINE)
+    resolved_baseline = baseline_source.strip() or get_operator(operator).baseline_source
     report = run_operator(
         operator,
         rows=rows,

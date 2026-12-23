@@ -93,6 +93,9 @@ HARNESS = textwrap.dedent(
         variance = np.mean((values - mean) ** 2)
         return (values - mean) / np.sqrt(variance + np.asarray(eps))
 
+    def reference_reduction(values, _unused):
+        return np.asarray(np.sum(np.asarray(values)))
+
     def main():
         job = json.loads(Path("job.json").read_text())
         payload = np.load(job["input_path"])
@@ -111,6 +114,8 @@ HARNESS = textwrap.dedent(
                 function = reference_vector
             elif job["matrix_format"] == "layer-norm":
                 function = reference_layer_norm
+            elif job["matrix_format"] == "reduction":
+                function = reference_reduction
             else:
                 function = reference_dense
         else:

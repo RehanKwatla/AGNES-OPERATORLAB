@@ -1,3 +1,6 @@
+from app.engine.operators.tree_reduction import BASELINE_SOURCE as TREE_BASELINE
+from app.engine.operators.tree_reduction import ENTRY_POINT as TREE_ENTRY
+from app.engine.operators.tree_reduction import OPERATOR_NAME as TREE_NAME
 from app.engine.operators.layer_norm import BASELINE_SOURCE as LAYER_BASELINE
 from app.engine.operators.layer_norm import ENTRY_POINT as LAYER_ENTRY
 from app.engine.operators.layer_norm import OPERATOR_NAME as LAYER_NAME
@@ -27,6 +30,7 @@ REGISTRY: dict[str, OperatorBinding] = {
     "blocked-gemm": OperatorBinding(DENSE_NAME, DENSE_ENTRY, DENSE_BASELINE, "dense"),
     DOT_NAME: OperatorBinding(DOT_NAME, DOT_ENTRY, DOT_BASELINE, "vector"),
     LAYER_NAME: OperatorBinding(LAYER_NAME, LAYER_ENTRY, LAYER_BASELINE, "layer-norm"),
+    TREE_NAME: OperatorBinding(TREE_NAME, TREE_ENTRY, TREE_BASELINE, "reduction"),
 }
 
 

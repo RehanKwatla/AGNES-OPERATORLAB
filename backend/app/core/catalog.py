@@ -97,7 +97,7 @@ OPERATORS: tuple[dict[str, object], ...] = (
         "tag": "VECTOR · SIMD",
         "symbol": "⊞",
         "complexity": "O(n)",
-        "executable": False,
+        "executable": True,
     },
     {
         "code": "prefix-scan",
