@@ -5,6 +5,7 @@ import { AuthService } from './auth'
 import { classifyCandidateStatus, formatSpeedup } from './candidateParser'
 import {
   ApiError,
+  type BatchIntelligenceReport,
   type CandidateBatchResponse,
   type CandidateDetail,
   type LocalAnalysisResult,
@@ -50,6 +51,7 @@ export function activate(context: vscode.ExtensionContext) {
   let panel: vscode.WebviewPanel | undefined
   let currentAnalysis: LocalAnalysisResult | undefined
   let currentBatch: CandidateBatchResponse | undefined
+  let currentIntelligence: BatchIntelligenceReport | undefined
   let selectedCandidate: CandidateDetail | undefined
   let compareLeft: CandidateDetail | undefined
   let compareRight: CandidateDetail | undefined
@@ -72,6 +74,7 @@ export function activate(context: vscode.ExtensionContext) {
       userEmail: email,
       analysis: currentAnalysis,
       batch: currentBatch,
+      intelligence: currentIntelligence,
       selectedCandidate,
       compareLeft,
       compareRight,
@@ -172,6 +175,108 @@ export function activate(context: vscode.ExtensionContext) {
     }),
   )
 
+  const runIntelligentAnalysis = async (title: string, useAi: boolean) => {
+    const editor = vscode.window.activeTextEditor
+    if (!editor) {
+      vscode.window.showWarningMessage('Open a Python file first.')
+      return undefined
+    }
+    const source = editor.selection.isEmpty ? editor.document.getText() : editor.document.getText(editor.selection)
+    try {
+      const res = await makeClient().analyzeCode({ source_code: source, use_ai: useAi })
+      output.clear()
+      output.appendLine(`AGNES OperatorLab — ${title}`)
+      output.appendLine(`Operator: ${res.static.detected_operator} (${res.static.operator_code ?? 'unrecognized'})`)
+      output.appendLine(`Executable: ${res.static.executable ? 'Yes' : 'No'} · Nucleus Sampling Supported: ${res.static.candidate_generation_supported ? 'Yes' : 'No'}`)
+      output.appendLine(`Complexity: ${res.static.complexity_estimate} · Memory: ${res.static.memory_pattern}`)
+      output.appendLine(`AI Status: ${res.ai_status} (measured: false — unverified hypotheses)`)
+      if (res.ai_summary) output.appendLine(`Summary: ${res.ai_summary}`)
+      if (res.static.findings.length > 0) {
+        output.appendLine('Static Findings:')
+        res.static.findings.forEach(f => output.appendLine(`  [${f.severity}] ${f.title}: ${f.evidence}`))
+      }
+      if (res.bottleneck_analysis.length > 0) {
+        output.appendLine('Bottleneck Analysis (Hypothesis):')
+        res.bottleneck_analysis.forEach(b => output.appendLine(`  - ${b}`))
+      }
+      if (res.static.recommended_strategies.length > 0) {
+        output.appendLine('Recommended Strategies:')
+        res.static.recommended_strategies.forEach(s => output.appendLine(`  - ${s.name}: ${s.rationale} (Trade-off: ${s.trade_offs})`))
+      }
+      if (res.optimization_recommendations.length > 0) {
+        output.appendLine('AI Recommendations (Hypothesis):')
+        res.optimization_recommendations.forEach(r => output.appendLine(`  - ${r}`))
+      }
+      output.show(true)
+      return { res, source, filename: editor.document.fileName.split(/[\\/]/).pop() || 'kernel.py' }
+    } catch (err) {
+      handleError(err)
+      return undefined
+    }
+  }
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.explainBottleneck', async () => {
+      await runIntelligentAnalysis('Performance Bottleneck Explanation', true)
+    }),
+  )
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.suggestOptimization', async () => {
+      await runIntelligentAnalysis('Optimization Suggestions', true)
+    }),
+  )
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.generateExperiment', async () => {
+      const analyzed = await runIntelligentAnalysis('Prepare Optimization Experiment', false)
+      if (!analyzed) return
+      const suggested = analyzed.res.static.suggested_experiment
+      if (!suggested || !suggested.operator_code) {
+        vscode.window.showWarningMessage('Detected code does not match an executable OperatorLab operator.')
+        return
+      }
+      try {
+        const client = makeClient()
+        const [projects, operators] = await Promise.all([client.listProjects(), client.listOperators()])
+        if (projects.length === 0) {
+          vscode.window.showWarningMessage('Create a project in the AGNES dashboard first.')
+          return
+        }
+        const op = operators.find(o => o.code === suggested.operator_code && o.id)
+        if (!op || !op.id) {
+          vscode.window.showWarningMessage(`Operator '${suggested.operator_code}' not found on backend.`)
+          return
+        }
+        const pick = await vscode.window.showQuickPick(
+          projects.map(p => ({ label: p.name, description: p.status, projectId: p.id })),
+          { placeHolder: `Create ${op.name} experiment in project` },
+        )
+        if (!pick) return
+        const name = await vscode.window.showInputBox({
+          prompt: 'Experiment name',
+          value: `${op.name} — ${analyzed.filename}`,
+        })
+        if (!name) return
+        const created = await client.createExperiment({
+          project_id: pick.projectId,
+          operator_id: op.id,
+          name: name.trim(),
+          rows: suggested.rows,
+          cols: suggested.cols,
+          inner_dim: suggested.inner_dim,
+          density: suggested.density,
+          dtype: 'float64',
+          atol: suggested.atol,
+          source: { filename: analyzed.filename, content: analyzed.source, origin: 'editor' },
+        })
+        vscode.window.showInformationMessage(`Created AGNES experiment "${created.name}" (${created.id.slice(0, 8)}).`)
+      } catch (err) {
+        handleError(err)
+      }
+    }),
+  )
+
   context.subscriptions.push(
     vscode.commands.registerCommand('operatorlab.generateCandidates', async () => {
       const editor = vscode.window.activeTextEditor
@@ -192,36 +297,48 @@ export function activate(context: vscode.ExtensionContext) {
       try {
         const client = makeClient()
         const experiments = await client.listExperiments()
-        const sparseExps = experiments.filter(e => e.operator_code === 'sparse-gemm')
-        if (sparseExps.length === 0) {
-          vscode.window.showWarningMessage('No Sparse GEMM experiments found. Create one in the AGNES dashboard first.')
+        const supportedExps = experiments.filter(
+          e =>
+            e.operator_code === currentAnalysis?.operatorCode &&
+            ['sparse-gemm', 'dot-product', 'layer-normalization'].includes(e.operator_code),
+        )
+        if (supportedExps.length === 0) {
+          vscode.window.showWarningMessage(
+            `No ${currentAnalysis.detectedOperator} experiments found. Create one in the AGNES dashboard first.`,
+          )
           return
         }
+        const targetFn: 'sparse_gemm' | 'dot_product' | 'layer_norm' =
+          currentAnalysis.operatorCode === 'dot-product'
+            ? 'dot_product'
+            : currentAnalysis.operatorCode === 'layer-normalization'
+              ? 'layer_norm'
+              : 'sparse_gemm'
         const pick = await vscode.window.showQuickPick(
-          sparseExps.map(e => ({
+          supportedExps.map(e => ({
             label: e.name,
-            description: `${e.rows}x${e.cols} · density=${e.density ?? '—'} · ${e.status}`,
+            description: `${e.operator_code} · ${e.rows}x${e.cols} · ${e.status}`,
             experimentId: e.id,
           })),
-          { placeHolder: 'Select Sparse GEMM experiment for 5-candidate Nucleus Sampling' },
+          { placeHolder: `Select ${currentAnalysis.detectedOperator} experiment for 5-candidate Nucleus Sampling` },
         )
         if (!pick) return
 
         const instructions =
           (await vscode.window.showInputBox({
             prompt: 'Optional optimization instructions for AGNES',
-            value: 'Optimize CSR Sparse GEMM runtime while preserving numerical equivalence.',
+            value: `Optimize ${currentAnalysis.detectedOperator} runtime while preserving numerical equivalence.`,
           })) ?? ''
 
         await vscode.window.withProgress(
           {
             location: vscode.ProgressLocation.Notification,
-            title: 'AGNES: Generating & verifying 5 Sparse GEMM candidates...',
+            title: `AGNES: Generating & verifying 5 ${currentAnalysis.detectedOperator} candidates...`,
           },
           async () => {
             currentBatch = await client.generateCandidates(pick.experimentId, {
               source_code: source,
-              function_name: 'sparse_gemm',
+              function_name: targetFn,
               language: 'Python',
               instructions,
               top_p: 0.9,
@@ -256,7 +373,13 @@ export function activate(context: vscode.ExtensionContext) {
         return
       }
       try {
-        currentBatch = await makeClient().getCandidateBatch(currentBatch.batch_id)
+        const client = makeClient()
+        currentBatch = await client.getCandidateBatch(currentBatch.batch_id)
+        try {
+          currentIntelligence = await client.getBatchIntelligence(currentBatch.batch_id)
+        } catch {
+          currentIntelligence = undefined
+        }
         await refreshPanel()
       } catch (err) {
         handleError(err)

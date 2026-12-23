@@ -33,13 +33,32 @@ export function analyzeLocalSelection(source: string): LocalAnalysisResult {
     /\.indptr\b/.test(trimmed) ||
     /\.indices\b/.test(trimmed)
 
-  const detectedOperator = hasSparseHints
-    ? 'Sparse GEMM (sparse-gemm)'
+  const operatorCode = hasSparseHints
+    ? 'sparse-gemm'
     : functionName === 'dense_gemm'
-      ? 'Blocked GEMM (blocked-gemm)'
-      : 'Unrecognized numerical kernel'
+      ? 'blocked-gemm'
+      : functionName === 'dot_product'
+        ? 'dot-product'
+        : functionName === 'layer_norm'
+          ? 'layer-normalization'
+          : null
 
-  const compatibleWithBackend = hasSparseHints && functionName === 'sparse_gemm' && parameters.length === 2
+  const detectedOperator =
+    operatorCode === 'sparse-gemm'
+      ? 'Sparse GEMM (sparse-gemm)'
+      : operatorCode === 'blocked-gemm'
+        ? 'Blocked GEMM (blocked-gemm)'
+        : operatorCode === 'dot-product'
+          ? 'Dot product (dot-product)'
+          : operatorCode === 'layer-normalization'
+            ? 'Layer normalization (layer-normalization)'
+            : 'Unrecognized numerical kernel'
+
+  const executable = operatorCode !== null
+  const compatibleWithBackend =
+    (hasSparseHints && functionName === 'sparse_gemm' && parameters.length === 2) ||
+    (operatorCode === 'dot-product' && functionName === 'dot_product' && parameters.length === 2) ||
+    (operatorCode === 'layer-normalization' && functionName === 'layer_norm' && parameters.length === 2)
 
   const bottlenecks: string[] = []
   const opportunities: string[] = []
@@ -65,6 +84,8 @@ export function analyzeLocalSelection(source: string): LocalAnalysisResult {
 
   return {
     detectedOperator,
+    operatorCode,
+    executable,
     compatibleWithBackend,
     functionName,
     parameters,

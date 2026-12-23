@@ -221,12 +221,13 @@ def api_compare_runs(left_run_id: str, right_run_id: str, token: str = "") -> Ca
 
 @mcp.tool(
     title="Generate Nucleus Sampling candidates via API",
-    description="Trigger multi-candidate Top-p code generation and sandbox verification for a Sparse GEMM experiment on the OperatorLab backend.",
+    description="Trigger multi-candidate Top-p code generation and sandbox verification for a supported experiment (sparse-gemm, dot-product, or layer-normalization) on the OperatorLab backend.",
 )
 def api_generate_candidates(
     experiment_id: str,
     source_code: str,
     instructions: str = "",
+    function_name: str = "sparse_gemm",
     top_p: float = 0.9,
     temperature: float = 0.7,
     max_tokens: int = 1024,
@@ -238,7 +239,7 @@ def api_generate_candidates(
             f"{_configured_api_base()}/api/v1/experiments/{experiment_id}/candidates/generate",
             json={
                 "source_code": source_code,
-                "function_name": "sparse_gemm",
+                "function_name": function_name,
                 "language": "Python",
                 "instructions": instructions,
                 "top_p": top_p,
@@ -300,6 +301,33 @@ def api_get_candidate_details(candidate_id: str, token: str = "") -> CallToolRes
         headers = _require_auth_headers(token)
         response = httpx.get(
             f"{_configured_api_base()}/api/v1/candidates/{candidate_id}",
+            headers=headers,
+            timeout=10.0,
+        )
+        payload = response.json()
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=not response.is_success,
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        payload = {"error": str(exc)}
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload, indent=2))],
+            structuredContent=payload,
+            isError=True,
+        )
+
+
+@mcp.tool(
+    title="Get candidate batch intelligence via API",
+    description="Retrieve AST-verified strategy classifications, structural diversity, near-duplicates, benchmark stability, and evidence-backed candidate explanations.",
+)
+def api_get_batch_intelligence(batch_id: str, token: str = "") -> CallToolResult:
+    try:
+        headers = _require_auth_headers(token)
+        response = httpx.get(
+            f"{_configured_api_base()}/api/v1/candidates/batches/{batch_id}/intelligence",
             headers=headers,
             timeout=10.0,
         )

@@ -43,7 +43,7 @@ class CandidateGenerationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source_code: str = Field(min_length=1, max_length=200_000)
-    function_name: Literal["sparse_gemm"] = "sparse_gemm"
+    function_name: Literal["sparse_gemm", "dot_product", "layer_norm"] = "sparse_gemm"
     language: Literal["Python"] = "Python"
     instructions: str = Field(default="", max_length=4000)
     top_p: float = Field(default=0.9, gt=0.0, le=1.0)
@@ -89,8 +89,8 @@ class GeneratedCandidate(BaseModel):
 
 class CandidateBatch(BaseModel):
     batch_id: str
-    operator: Literal["sparse-gemm"] = "sparse-gemm"
-    function_name: Literal["sparse_gemm"] = "sparse_gemm"
+    operator: Literal["sparse-gemm", "dot-product", "layer-normalization"] = "sparse-gemm"
+    function_name: Literal["sparse_gemm", "dot_product", "layer_norm"] = "sparse_gemm"
     prompt_version: str
     parent_source_sha256: str
     requested_candidates: int

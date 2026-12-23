@@ -1,14 +1,25 @@
 import { classifyCandidateStatus, escapeHtml, formatRuntimeMs, formatSpeedup, isVerifiedPass } from './candidateParser'
-import type { CandidateBatchResponse, CandidateDetail, LocalAnalysisResult } from './types'
+import type { BatchIntelligenceReport, CandidateBatchResponse, CandidateDetail, LocalAnalysisResult } from './types'
 
 export interface DashboardState {
   apiUrl: string
   userEmail?: string
   analysis?: LocalAnalysisResult
   batch?: CandidateBatchResponse
+  intelligence?: BatchIntelligenceReport
   selectedCandidate?: CandidateDetail
   compareLeft?: CandidateDetail
   compareRight?: CandidateDetail
+}
+
+function fmtOptNum(value: number | null | undefined, digits = 3, suffix = ''): string {
+  if (value == null || !Number.isFinite(value)) return '—'
+  return `${value.toFixed(digits)}${suffix}`
+}
+
+function fmtOptMs(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds)) return '—'
+  return `${(seconds * 1000).toFixed(3)} ms`
 }
 
 function makeNonce(): string {
@@ -115,6 +126,54 @@ export function renderDashboardHtml(state: DashboardState): string {
         })()
       : ''
 
+  const intelHtml = state.intelligence
+    ? (() => {
+        const intel = state.intelligence
+        const d = intel.diversity
+        const coverageList = Object.entries(d.strategy_coverage)
+          .map(([k, v]) => `${escapeHtml(k)}: ${v}`)
+          .join(', ')
+        const rows = intel.candidates
+          .map(item => {
+            const s = item.stability
+            const claimMatch =
+              item.strategy.claim_matches_ast === true
+                ? 'Yes'
+                : item.strategy.claim_matches_ast === false
+                  ? 'Mismatch'
+                  : '—'
+            return `<tr>
+              <td><code>${escapeHtml(item.candidate_id.slice(0, 8))}</code></td>
+              <td>${escapeHtml(item.strategy.name)} <span class="badge">${escapeHtml(item.strategy.evidence_source)}</span></td>
+              <td>${escapeHtml(item.strategy.claimed_note ?? '—')} (${escapeHtml(claimMatch)})</td>
+              <td class="mono">+${item.diff_added_lines} / -${item.diff_removed_lines}</td>
+              <td>${escapeHtml(s ? s.rating : '—')}</td>
+              <td class="mono">${s ? s.sample_count : '—'}</td>
+              <td class="mono">${fmtOptMs(s?.median_seconds)}</td>
+              <td class="mono">${fmtOptMs(s?.min_seconds)} / ${fmtOptMs(s?.max_seconds)}</td>
+              <td class="mono">${fmtOptMs(s?.iqr_seconds)}</td>
+              <td class="mono">${fmtOptNum(s?.cv, 4)}</td>
+              <td>${escapeHtml(item.outcome_explanation)}</td>
+            </tr>`
+          })
+          .join('')
+        return `<div class="card">
+          <h3>Optimization Intelligence</h3>
+          <p class="meta">${escapeHtml(intel.winner_summary)}</p>
+          <div class="kv"><span>Exact Duplicates / Near-Duplicates</span><strong>${d.exact_duplicates} / ${d.near_duplicate_pairs.length}</strong></div>
+          <div class="kv"><span>Distinct Strategies / Diversity Score</span><strong>${d.distinct_strategies} / ${fmtOptNum(d.diversity_score, 4)}</strong></div>
+          <div class="kv"><span>Mean Pairwise AST Similarity</span><strong>${fmtOptNum(d.mean_pairwise_similarity, 4)}</strong></div>
+          <div class="kv"><span>Strategy Coverage</span><span>${coverageList || '—'}</span></div>
+          <table>
+            <thead>
+              <tr><th>ID</th><th>AST Strategy</th><th>LLM Claim (Match)</th><th>Diff</th><th>Stability</th><th>N</th><th>Median</th><th>Min / Max</th><th>IQR</th><th>CV</th><th>Outcome</th></tr>
+            </thead>
+            <tbody>${rows || '<tr><td colspan="11">No candidates evaluated yet.</td></tr>'}</tbody>
+          </table>
+        </div>`
+      })()
+    : ''
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -188,6 +247,7 @@ export function renderDashboardHtml(state: DashboardState): string {
 
   ${analysisHtml}
   ${batchHtml}
+  ${intelHtml}
   ${detailHtml}
   ${compareHtml}
 

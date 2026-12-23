@@ -9,9 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.candidate_generator import generate_candidates
-from app.ai.prompt_builder import GENERATION_PROMPT_VERSION
+from app.ai.prompt_builder import DOT_PRODUCT_PROMPT_VERSION, GENERATION_PROMPT_VERSION, LAYER_NORM_PROMPT_VERSION
 from app.ai.schemas import CandidateGenerationRequest
 from app.config import get_settings
+from app.core.capabilities import get_capability
 from app.core.errors import AppError
 from app.models import CandidateArtifact, CandidateBatch, CandidateEvaluation, Experiment, User
 from app.models.base import utcnow
@@ -192,14 +193,18 @@ def create_candidate_batch(
         raise AppError(503, "feature_disabled", "Nucleus sampling candidate generation is disabled.")
     experiment = owned_experiment(db, user.id, experiment_id)
     operator = operator_by_id(db, experiment.operator_id)
-    if operator.code != "sparse-gemm":
+    try:
+        capability = get_capability(operator.code)
+    except KeyError as exc:
+        raise AppError(422, "unsupported_operator", f"Operator '{operator.code}' is not supported.") from exc
+    if not capability.candidate_generation_supported:
         raise AppError(
             422,
             "unsupported_operator",
-            "Multi-candidate Nucleus Sampling currently supports only 'sparse-gemm'.",
+            f"Multi-candidate Nucleus Sampling is not enabled for '{operator.code}'. Supported: sparse-gemm, dot-product.",
         )
-    if experiment.density is None:
-        raise AppError(422, "invalid_experiment", "Sparse GEMM experiment requires a density value.")
+    if capability.requires_density and experiment.density is None:
+        raise AppError(422, "invalid_experiment", f"{capability.name} experiment requires a density value.")
     active = db.scalar(
         select(CandidateBatch.id).where(
             CandidateBatch.experiment_id == experiment.id,
@@ -210,14 +215,21 @@ def create_candidate_batch(
         raise AppError(409, "batch_in_progress", "A candidate generation batch is already active for this experiment.")
 
     baseline = latest_source(db, experiment.id, "baseline")
+    prompt_ver = (
+        DOT_PRODUCT_PROMPT_VERSION
+        if capability.code == "dot-product"
+        else LAYER_NORM_PROMPT_VERSION
+        if capability.code == "layer-normalization"
+        else GENERATION_PROMPT_VERSION
+    )
     batch = CandidateBatch(
         experiment_id=experiment.id,
         requested_by_user_id=user.id,
         parent_source_id=None if baseline is None else baseline.id,
         parent_source_sha256=_sha256(payload.source_code),
-        operator_code="sparse-gemm",
-        function_name=payload.function_name,
-        prompt_version=GENERATION_PROMPT_VERSION,
+        operator_code=capability.code,
+        function_name=capability.entry_point,
+        prompt_version=prompt_ver,
         model_name=settings.agnes_model,
         instructions=payload.instructions,
         sampling_configuration={
@@ -286,7 +298,7 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
     source_code = str(cfg.get("source_code") or (baseline.content if baseline else ""))
     request = CandidateGenerationRequest(
         source_code=source_code,
-        function_name="sparse_gemm",
+        function_name=batch.function_name,  # type: ignore[arg-type]
         language="Python",
         instructions=batch.instructions or "",
         top_p=float(cfg.get("top_p", 0.9)),
@@ -301,6 +313,7 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
 
     gen_result = generate_candidates(
         request,
+        operator=batch.operator_code,
         rows=experiment.rows,
         cols=experiment.cols,
         inner_dim=experiment.inner_dim,
@@ -372,7 +385,7 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
             continue
 
         report = run_operator(
-            "sparse-gemm",
+            batch.operator_code,
             rows=experiment.rows,
             cols=experiment.cols,
             inner=experiment.inner_dim,
@@ -495,4 +508,57 @@ def get_candidate_detail(db: Session, user: User, candidate_id: UUID) -> Candida
         **summary.model_dump(),
         source_code=artifact.source_code,
         cases=None if ev is None else ev.cases,
+    )
+
+
+def get_candidate_batch_intelligence(db: Session, user: User, batch_id: UUID):
+    from app.ai.candidate_intelligence import summarize_batch_intelligence
+
+    batch = db.get(CandidateBatch, batch_id)
+    if batch is None:
+        raise AppError(404, "not_found", "Candidate batch not found.")
+    owned_experiment(db, user.id, batch.experiment_id)
+    artifacts = db.scalars(
+        select(CandidateArtifact).where(CandidateArtifact.batch_id == batch.id).order_by(CandidateArtifact.created_at.asc())
+    ).all()
+    evals = db.scalars(select(CandidateEvaluation).where(CandidateEvaluation.batch_id == batch.id)).all()
+    eval_by_cand = {ev.candidate_id: ev for ev in evals}
+    baseline = latest_source(db, batch.experiment_id, "baseline")
+    baseline_src = (
+        baseline.content
+        if baseline is not None
+        else (batch.sampling_configuration or {}).get("source_code")
+    )
+    cand_dicts = []
+    for a in artifacts:
+        ev = eval_by_cand.get(a.id)
+        cand_dicts.append(
+            {
+                "candidate_id": str(a.id),
+                "source_code": a.source_code,
+                "strategy_note": a.strategy_note,
+                "generation_status": a.generation_status,
+                "validation_status": a.validation_status,
+                "validation_error": a.validation_error,
+                "is_duplicate": a.is_duplicate,
+                "evaluation": None
+                if ev is None
+                else {
+                    "execution_status": ev.execution_status,
+                    "verification_status": ev.verification_status,
+                    "rejection_reason": ev.rejection_reason,
+                    "max_abs_error": ev.max_abs_error,
+                    "speedup": ev.speedup,
+                    "rank": ev.rank,
+                    "candidate_sample_seconds": ev.candidate_sample_seconds,
+                },
+            }
+        )
+    return summarize_batch_intelligence(
+        batch_id=str(batch.id),
+        status=batch.status,
+        candidates=cand_dicts,
+        operator_code=batch.operator_code,
+        baseline_source=baseline_src,
+        winner_candidate_id=str(batch.winner_candidate_id) if batch.winner_candidate_id else None,
     )
