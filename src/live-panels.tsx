@@ -53,7 +53,7 @@ export function LiveDashboard({ lab, go }: { lab: Lab; go: Go }) {
           </div>
           <span className="dash-chip">
             {lab.experiment ? lab.experiment.name.toUpperCase() : 'NO ACTIVE EXPERIMENT'}
-            {lab.usage ? ` · ${lab.usage.cpu_seconds.toFixed(3)}s CPU (7D)` : ''}
+            {lab.usage ? ` · ${lab.usage.cpu_seconds.toFixed(3)}s CPU (${lab.usageWindow.toUpperCase()})` : ''}
           </span>
         </div>
         <div className="dash-hero-main">
@@ -139,6 +139,41 @@ export function LiveDashboard({ lab, go }: { lab: Lab; go: Go }) {
         </div>
       </section>
     </div>
+
+    {lab.usage && (
+      <section className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-heading">
+          <div>
+            <div className="section-kicker">TELEMETRY · {lab.usage.window.toUpperCase()}</div>
+            <h2>Run throughput ({lab.usage.total_runs} runs · {lab.usage.verified_passes} passed)</h2>
+          </div>
+          <div className="segmented">
+            {(['7d', '30d', '90d'] as const).map(w => (
+              <button key={w} className={lab.usageWindow === w ? 'selected' : ''} disabled={lab.busy} onClick={() => void lab.loadUsage(w)}>
+                {w.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="bar-chart" style={{ marginTop: 14 }}>
+          {(() => {
+            const slice = lab.usage.throughput.slice(-14)
+            const maxRuns = Math.max(1, ...slice.map(d => d.runs))
+            return slice.map(day => {
+              const pct = day.runs > 0 ? Math.max(12, Math.round((day.runs / maxRuns) * 100)) : 4
+              return (
+                <div className="bar-group" key={day.date}>
+                  <div className="bars">
+                    <i style={{ height: `${pct}%`, background: day.runs > 0 ? 'var(--blue)' : '#e5e7eb' }} title={`${day.date}: ${day.runs} run(s)`}/>
+                  </div>
+                  <span>{day.date.slice(5)}</span>
+                </div>
+              )
+            })
+          })()}
+        </div>
+      </section>
+    )}
 
     <section className="panel table-panel">
       <div className="panel-heading table-title">
@@ -1164,6 +1199,9 @@ export function LiveSettings({ lab }: { lab: Lab }) {
   const [name, setName] = useState(settings?.display_name ?? '')
   const [timezone, setTimezone] = useState<SettingsTimezone>(settings?.timezone ?? 'UTC')
   const [atol, setAtol] = useState(settings?.default_atol ?? 1e-6)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   useEffect(() => {
     if (!settings) return
     setName(settings.display_name)
@@ -1197,5 +1235,49 @@ export function LiveSettings({ lab }: { lab: Lab }) {
       </div>
       <p className="field-hint" style={{ marginTop: 14 }}>Agnes credentials stay on the server. This page cannot set or read an API key.</p>
     </section>
+
+    <form
+      className="panel settings-panel"
+      style={{ marginTop: 16 }}
+      onSubmit={event => {
+        event.preventDefault()
+        if (!currentPassword || newPassword.length < 8 || newPassword !== confirmPassword) return
+        void lab.changePassword(currentPassword, newPassword).then(ok => {
+          if (ok) {
+            setCurrentPassword('')
+            setNewPassword('')
+            setConfirmPassword('')
+          }
+        })
+      }}
+    >
+      <div className="section-kicker">ACCOUNT SECURITY</div>
+      <h2 style={{ margin: '6px 0 12px' }}>Change password</h2>
+      <div className="settings-form-grid">
+        <div>
+          <label className="field-label" htmlFor="set-cur-pw">Current password</label>
+          <input id="set-cur-pw" className="text-field" type="password" value={currentPassword} onChange={event => setCurrentPassword(event.target.value)}/>
+        </div>
+        <div>
+          <label className="field-label" htmlFor="set-new-pw">New password (min 8 chars)</label>
+          <input id="set-new-pw" className="text-field" type="password" value={newPassword} onChange={event => setNewPassword(event.target.value)}/>
+        </div>
+        <div>
+          <label className="field-label" htmlFor="set-conf-pw">Confirm new password</label>
+          <input id="set-conf-pw" className="text-field" type="password" value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)}/>
+        </div>
+      </div>
+      {newPassword && confirmPassword && newPassword !== confirmPassword && (
+        <p role="alert" style={{ marginTop: 8 }}>New passwords do not match.</p>
+      )}
+      <button
+        className="button button-secondary"
+        type="submit"
+        style={{ marginTop: 12 }}
+        disabled={lab.busy || !currentPassword || newPassword.length < 8 || newPassword !== confirmPassword}
+      >
+        Update password
+      </button>
+    </form>
   </>
 }

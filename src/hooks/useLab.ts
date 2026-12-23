@@ -102,6 +102,7 @@ export function useLab(notify: (message: string) => void) {
   const [health, setHealth] = useState<'checking' | 'ok' | 'offline'>('checking')
   const [agnesConfigured, setAgnesConfigured] = useState<boolean | null>(null)
   const [usage, setUsage] = useState<UsageSummary | null>(null)
+  const [usageWindow, setUsageWindow] = useState<'7d' | '30d' | '90d'>('7d')
   const [experimentRuns, setExperimentRuns] = useState<RunSummary[]>([])
 
   const refresh = useCallback(async () => {
@@ -121,7 +122,7 @@ export function useLab(notify: (message: string) => void) {
       return
     }
     const [projectPage, historyPage, activityPage, settingsRow, me, usageData] = await Promise.all([
-      api.projects(token), api.history(token), api.activity(token), api.settings(token), api.me(token), api.usage(token, '7d'),
+      api.projects(token), api.history(token), api.activity(token), api.settings(token), api.me(token), api.usage(token, usageWindow),
     ])
     setProjects(projectPage.items)
     setHistory(historyPage.items)
@@ -210,7 +211,12 @@ export function useLab(notify: (message: string) => void) {
   }
 
   return {
-    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, experimentRuns,
+    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, usageWindow, experimentRuns,
+    loadUsage: (window: '7d' | '30d' | '90d') => guard(async () => {
+      setUsageWindow(window)
+      if (!token || token === DEMO_TOKEN) return
+      setUsage(await api.usage(token, window))
+    }),
     demoLogin: () => guard(async () => {
       if (health === 'ok') {
         try {
