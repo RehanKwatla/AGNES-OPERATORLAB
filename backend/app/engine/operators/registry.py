@@ -1,3 +1,9 @@
+from app.engine.operators.prefix_scan import BASELINE_SOURCE as SCAN_BASELINE
+from app.engine.operators.prefix_scan import ENTRY_POINT as SCAN_ENTRY
+from app.engine.operators.prefix_scan import OPERATOR_NAME as SCAN_NAME
+from app.engine.operators.radix4_fft import BASELINE_SOURCE as FFT_BASELINE
+from app.engine.operators.radix4_fft import ENTRY_POINT as FFT_ENTRY
+from app.engine.operators.radix4_fft import OPERATOR_NAME as FFT_NAME
 from app.engine.operators.tree_reduction import BASELINE_SOURCE as TREE_BASELINE
 from app.engine.operators.tree_reduction import ENTRY_POINT as TREE_ENTRY
 from app.engine.operators.tree_reduction import OPERATOR_NAME as TREE_NAME
@@ -31,6 +37,8 @@ REGISTRY: dict[str, OperatorBinding] = {
     DOT_NAME: OperatorBinding(DOT_NAME, DOT_ENTRY, DOT_BASELINE, "vector"),
     LAYER_NAME: OperatorBinding(LAYER_NAME, LAYER_ENTRY, LAYER_BASELINE, "layer-norm"),
     TREE_NAME: OperatorBinding(TREE_NAME, TREE_ENTRY, TREE_BASELINE, "reduction"),
+    SCAN_NAME: OperatorBinding(SCAN_NAME, SCAN_ENTRY, SCAN_BASELINE, "scan"),
+    FFT_NAME: OperatorBinding(FFT_NAME, FFT_ENTRY, FFT_BASELINE, "fft"),
 }
 
 

@@ -13,6 +13,8 @@ DEFAULT_CANDIDATES = {
     "dot-product": "import numpy as np\n\ndef dot_product(a, b):\n    return np.dot(a, b)\n",
     "layer-normalization": "import numpy as np\n\ndef layer_norm(x, eps):\n    mean = np.mean(x)\n    variance = np.mean((x - mean) ** 2)\n    return (x - mean) / np.sqrt(variance + eps)\n",
     "tree-reduction": "import numpy as np\n\ndef tree_reduction(values, _unused=None):\n    return np.asarray(np.sum(values))\n",
+    "prefix-scan": "import numpy as np\n\ndef prefix_scan(values, _unused=None):\n    return np.asarray(np.cumsum(values))\n",
+    "radix-4-fft": "import numpy as np\n\ndef radix4_fft(values, _unused=None):\n    return np.asarray(np.fft.fft(values))\n",
 }
 
 

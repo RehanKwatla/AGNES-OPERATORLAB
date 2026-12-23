@@ -67,7 +67,7 @@ OPERATORS: tuple[dict[str, object], ...] = (
         "tag": "SIGNAL · O(n log n)",
         "symbol": "⌁",
         "complexity": "O(n log n)",
-        "executable": False,
+        "executable": True,
     },
     {
         "code": "fft-2d",
@@ -107,7 +107,7 @@ OPERATORS: tuple[dict[str, object], ...] = (
         "tag": "VECTOR · SCAN",
         "symbol": "⇶",
         "complexity": "O(n)",
-        "executable": False,
+        "executable": True,
     },
     {
         "code": "dot-product",

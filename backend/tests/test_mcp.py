@@ -55,6 +55,32 @@ def test_mcp_verify_and_benchmark_kernel_dense_and_catalog_rejection():
     assert tree.structured_content["execution_status"] == "succeeded"
     assert tree.structured_content["verification_status"] == "pass"
 
+    scan = verify_and_benchmark_kernel(
+        operator="prefix-scan",
+        candidate_source="import numpy as np\ndef prefix_scan(values, _unused=None):\n    return np.asarray(np.cumsum(values))\n",
+        rows=16,
+        cols=16,
+        inner=16,
+        samples=1,
+        warmup=0,
+    )
+    assert scan.is_error is False
+    assert scan.structured_content["execution_status"] == "succeeded"
+    assert scan.structured_content["verification_status"] == "pass"
+
+    fft = verify_and_benchmark_kernel(
+        operator="radix-4-fft",
+        candidate_source="import numpy as np\ndef radix4_fft(values, _unused=None):\n    return np.asarray(np.fft.fft(values))\n",
+        rows=16,
+        cols=16,
+        inner=16,
+        samples=1,
+        warmup=0,
+    )
+    assert fft.is_error is False
+    assert fft.structured_content["execution_status"] == "succeeded"
+    assert fft.structured_content["verification_status"] == "pass"
+
 
 def test_mcp_legacy_tools_reject_api_url_and_use_configured_base(monkeypatch):
     import inspect

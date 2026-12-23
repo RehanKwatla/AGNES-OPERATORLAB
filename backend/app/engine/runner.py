@@ -309,6 +309,8 @@ def run_operator(
             "vector": "numpy.dot",
             "layer-norm": "numpy mean and population variance, epsilon 1e-5",
             "reduction": "numpy.sum",
+            "scan": "numpy.cumsum",
+            "fft": "numpy.fft.fft",
         }.get(binding.matrix_format, "numpy.matmul"),
     }
     chosen_baseline = binding.baseline_source if baseline_source is None else baseline_source
@@ -325,7 +327,7 @@ def run_operator(
         values = rng.standard_normal(rows).astype(dtype_np)
         epsilon = np.array(LAYER_NORM_EPS, dtype=dtype_np)
         matrices = [("Configured input", values, epsilon)]
-    elif binding.matrix_format == "reduction":
+    elif binding.matrix_format in {"reduction", "scan", "fft"}:
         rng = np.random.Generator(np.random.PCG64(seed))
         dtype_np = np.dtype(dtype)
         values = rng.standard_normal(rows).astype(dtype_np)
@@ -354,7 +356,7 @@ def run_operator(
     reports: list[CaseReport] = []
     with TemporaryDirectory(prefix="operatorlab-run-") as temporary:
         root = Path(temporary)
-        if binding.matrix_format in {"vector", "layer-norm", "reduction"}:
+        if binding.matrix_format in {"vector", "layer-norm", "reduction", "scan", "fft"}:
             name, left, right = matrices[0]
             case_dir = root / "case-0"
             case_dir.mkdir()
