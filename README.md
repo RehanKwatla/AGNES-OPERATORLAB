@@ -2,7 +2,7 @@
 
 # AGNES OperatorLab
 
-**Evidence-First Sparse Kernel Verification, Benchmarking & AI Optimization Platform**  
+**Evidence-First Sparse Kernel Verification, Benchmarking And AI Optimization Platform**  
 *Unifying Isolated Subprocess Execution, SciPy Numerical Verification, Performance Telemetry, and Server-Side Agnes AI Review*
 
 ![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.14-3776AB?style=flat-square&logo=python&logoColor=white)
