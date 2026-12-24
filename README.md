@@ -21,6 +21,20 @@
 
 ---
 
+## Demo
+
+<div align="center">
+
+<video src="./Agnes.mp4" controls playsinline width="100%">
+  <a href="./Agnes.mp4">Watch AGNES OperatorLab Demo (Agnes.mp4)</a>
+</video>
+
+*If your Markdown viewer does not render inline video, [download/watch `Agnes.mp4`](./Agnes.mp4).*
+
+</div>
+
+---
+
 ## Executive Summary
 
 Optimizing numerical kernels and sparse linear algebra operators introduces a critical reliability gap when AI-generated code is evaluated on runtime alone:
