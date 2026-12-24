@@ -2,7 +2,7 @@
   "name": "agnes-operatorlab",
   "displayName": "AGNES OperatorLab",
   "description": "Analyze, generate, verify, and compare optimized Sparse GEMM kernels directly from VS Code using the AGNES OperatorLab backend.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "publisher": "sarthakpatil",
   "icon": "icon.png",
   "license": "MIT",
