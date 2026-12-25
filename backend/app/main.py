@@ -83,7 +83,7 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 app.include_router(router)
-app.mount("/mcp", _MCPAuthMiddleware(mcp.streamable_http_app()))
+app.mount("/mcp", _MCPAuthMiddleware(mcp.streamable_http_app(streamable_http_path="/")))
 
 
 @app.exception_handler(AppError)
