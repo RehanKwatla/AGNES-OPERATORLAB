@@ -2,7 +2,7 @@
 
 # AGNES OperatorLab
 
-**Evidence-First Sparse Kernel Verification, Benchmarking & AI Optimization Platform**  
+**Evidence-First Sparse Kernel Verification, Benchmarking And AI Optimization Platform**  
 *Unifying Isolated Subprocess Execution, SciPy Numerical Verification, Performance Telemetry, and Server-Side Agnes AI Review*
 
 ![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.14-3776AB?style=flat-square&logo=python&logoColor=white)
@@ -16,6 +16,20 @@
 ![Redis](https://img.shields.io/badge/Redis-RQ%20Queue-DC382D?style=flat-square&logo=redis&logoColor=white)
 
 [Architecture](#system-architecture) • [Pipeline](#core-pipeline--verification-architecture) • [Capabilities](#key-capabilities) • [Operator Catalog](#operator-catalog) • [Workspaces](#workspaces--screens) • [Getting Started](#getting-started) • [API Contract](#api-endpoints-reference) • [Security](#security--sandbox-isolation)
+
+</div>
+
+---
+
+## Demo
+
+<div align="center">
+
+<video src="./Agnes.mp4" controls playsinline width="100%">
+  <a href="./Agnes.mp4">Watch AGNES OperatorLab Demo (Agnes.mp4)</a>
+</video>
+
+*If your Markdown viewer does not render inline video, [download/watch `Agnes.mp4`](./Agnes.mp4).*
 
 </div>
 
