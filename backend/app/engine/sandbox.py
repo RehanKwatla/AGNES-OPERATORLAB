@@ -7,9 +7,11 @@ import signal
 import subprocess
 import sys
 import textwrap
-from dataclasses import dataclass
 from functools import lru_cache
+from dataclasses import dataclass
 from pathlib import Path
+
+from app.engine.isolation import IsolationVerification, SandboxUnavailable, probe_bubblewrap
 
 logger = logging.getLogger("operatorlab.sandbox")
 
@@ -272,90 +274,109 @@ def _child_env(workdir: Path) -> dict[str, str]:
     return env
 
 
-def _isolation_policy() -> str:
-    raw = os.environ.get("SANDBOX_OS_ISOLATION", "").strip().lower()
-    if raw in {"required", "auto", "disabled"}:
-        return raw
-    try:
-        from app.config import get_settings
+def _setting(name: str) -> str:
+    from app.config import get_settings
+    return str(getattr(get_settings(), name)).strip().lower()
 
-        val = str(get_settings().sandbox_os_isolation).strip().lower()
-        if val in {"required", "auto", "disabled"}:
-            return val
-    except Exception:
-        pass
-    return "auto"
+
+def _isolation_policy() -> str:
+    policy = os.environ.get("SANDBOX_OS_ISOLATION", "").strip().lower() or _setting("sandbox_os_isolation")
+    if policy not in {"required", "auto", "disabled"}:
+        raise SandboxUnavailable("invalid_policy")
+    environment = os.environ.get("ENVIRONMENT", "").strip().lower() or _setting("environment")
+    if policy == "disabled" and (
+        environment not in {"local", "test", "testing"} or os.environ.get("RENDER", "").lower() == "true"
+    ):
+        raise SandboxUnavailable("disabled_policy_forbidden")
+    return policy
+
+
+def service_role() -> str:
+    role = os.environ.get("SANDBOX_SERVICE_ROLE", "").strip().lower() or _setting("sandbox_service_role")
+    if role not in {"combined", "api", "worker"}:
+        raise SandboxUnavailable("invalid_service_role")
+    return role
 
 
 def _bwrap_path() -> str | None:
     return shutil.which("bwrap")
 
 
+@lru_cache(maxsize=4)
 def _bwrap_version(bwrap_bin: str) -> str | None:
     try:
-        out = subprocess.check_output([bwrap_bin, "--version"], text=True, timeout=5.0, stderr=subprocess.DEVNULL)
+        out = subprocess.check_output([bwrap_bin, "--version"], text=True, timeout=3.0, stderr=subprocess.DEVNULL,
+                                      env={"PATH": "/usr/bin:/bin", "LANG": "C"})
         return out.strip()
     except Exception:
         return None
 
 
-@lru_cache(maxsize=4)
-def _bwrap_runtime_available(bwrap_bin: str) -> bool:
-    """Probe namespace creation, which executable detection alone cannot establish."""
-    try:
-        result = subprocess.run(
-            [
-                bwrap_bin, "--unshare-net", "--unshare-pid", "--unshare-ipc",
-                "--unshare-uts", "--die-with-parent", "--new-session",
-                "--clearenv", "--ro-bind", "/", "/", "--proc", "/proc",
-                "--dev", "/dev", "/bin/true",
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=5,
-            check=False,
-        )
-        return result.returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+def local_verification() -> IsolationVerification:
+    if not sys.platform.startswith("linux"):
+        return IsolationVerification("unavailable", "unsupported_platform")
+    return probe_bubblewrap(_bwrap_path())
 
 
 def sandbox_capabilities() -> dict[str, object]:
-    """Report actual detected OS isolation capabilities without guessing or faking support."""
-    bwrap_bin = _bwrap_path() if sys.platform.startswith("linux") else None
+    """Report local runtime evidence without asserting remote worker readiness."""
+    policy = _isolation_policy()
+    role = service_role()
+    bwrap_bin = _bwrap_path() if role != "api" and sys.platform.startswith("linux") else None
+    verification = IsolationVerification("unverified", "delegated_to_worker") if role == "api" else local_verification()
+    available = policy != "disabled" and role != "api" and verification.status == "verified"
     cgroup_v2 = Path("/sys/fs/cgroup/cgroup.controllers").exists() if sys.platform.startswith("linux") else False
-    cgroup_writable = os.access("/sys/fs/cgroup", os.W_OK) if cgroup_v2 else False
     return {
-        "platform": sys.platform,
-        "policy": _isolation_policy(),
-        "backend": sandbox_backend(),
+        "platform": sys.platform, "policy": policy, "role": role,
+        "backend": "bubblewrap-unshare-net+pid+rlimit" if available else "os-isolation-unavailable",
         "bwrap_available": bwrap_bin is not None,
-        "bwrap_runtime_available": bool(bwrap_bin and _bwrap_runtime_available(bwrap_bin)),
-        "bwrap_version": _bwrap_version(bwrap_bin) if bwrap_bin is not None else None,
+        "bwrap_runtime_available": verification.status == "verified",
+        "verification": verification.as_dict(),
+        "execution_available": None if role == "api" else available,
+        "bwrap_version": _bwrap_version(bwrap_bin) if bwrap_bin else None,
         "cgroup_v2_available": cgroup_v2,
-        "cgroup_v2_writable": cgroup_writable,
-        "seccomp_bwrap_flag": bool(bwrap_bin is not None and _bwrap_has_seccomp(bwrap_bin)),
+        "cgroup_v2_writable": cgroup_v2 and os.access("/sys/fs/cgroup", os.W_OK),
+        "seccomp_bwrap_flag": bool(bwrap_bin and _bwrap_has_seccomp(bwrap_bin)),
     }
 
 
+@lru_cache(maxsize=4)
 def _bwrap_has_seccomp(bwrap_bin: str) -> bool:
     try:
-        out = subprocess.check_output([bwrap_bin, "--help"], text=True, timeout=5.0, stderr=subprocess.STDOUT)
+        out = subprocess.check_output([bwrap_bin, "--help"], text=True, timeout=3.0, stderr=subprocess.STDOUT,
+                                      env={"PATH": "/usr/bin:/bin", "LANG": "C"})
         return "--seccomp" in out
     except Exception:
         return False
 
 
-def verify_sandbox_startup() -> dict[str, object]:
-    """Fail-closed startup check: raises RuntimeError if OS isolation is required but unavailable."""
+def require_sandbox() -> str:
+    policy = _isolation_policy()
+    if service_role() == "api":
+        raise SandboxUnavailable("execution_delegated_to_worker")
+    if policy == "disabled":
+        raise SandboxUnavailable("isolation_disabled")
+    verification = local_verification()
+    if verification.status != "verified":
+        raise SandboxUnavailable(verification.reason, verification.returncode)
+    return "bubblewrap-unshare-net+pid+rlimit"
+
+
+def verify_sandbox_startup(*, role: str | None = None) -> dict[str, object]:
+    policy = _isolation_policy()
+    role = role or service_role()
+    if role == "api":
+        from app.config import get_settings
+        if not get_settings().rq_async:
+            raise RuntimeError("API-only sandbox role requires RQ_ASYNC=true.")
+        return sandbox_capabilities()
     caps = sandbox_capabilities()
-    if caps["policy"] == "required" and caps["backend"] in {"os-isolation-unavailable", "process-guard+rlimit", "subprocess-rlimit"}:
-        logger.error("sandbox_startup_check_failed backend=%s policy=%s", caps["backend"], caps["policy"])
-        raise RuntimeError(
-            f"SANDBOX_OS_ISOLATION=required, but backend '{caps['backend']}' does not provide OS-level isolation."
-        )
-    logger.info("sandbox_startup_check_passed backend=%s policy=%s", caps["backend"], caps["policy"])
+    if policy == "required" or role == "worker":
+        try:
+            require_sandbox()
+        except SandboxUnavailable as exc:
+            raise RuntimeError(f"SANDBOX_OS_ISOLATION={policy}: {exc.details['reason']}") from exc
+    logger.info("sandbox_startup policy=%s role=%s status=%s", policy, role, caps["verification"]["status"])
     return caps
 
 
@@ -365,21 +386,9 @@ def _read_capped(path: Path, limit: int = 16384) -> str:
 
 
 def sandbox_backend() -> str:
-    policy = _isolation_policy()
-    if sys.platform == "darwin" and os.path.exists("/usr/bin/sandbox-exec"):
-        if policy == "disabled":
-            return "subprocess-rlimit-unisolated"
-        return "sandbox-exec-deny-network+rlimit"
-    if sys.platform.startswith("linux"):
-        bwrap_bin = _bwrap_path()
-        if policy != "disabled" and bwrap_bin is not None:
-            if _bwrap_runtime_available(bwrap_bin):
-                return "bubblewrap-unshare-net+pid+rlimit"
-            return "os-isolation-unavailable"
-        if policy == "required":
-            return "os-isolation-unavailable"
-        return "process-guard+rlimit"
-    return "subprocess-rlimit"
+    if _isolation_policy() == "disabled" or service_role() == "api":
+        return "os-isolation-unavailable"
+    return "bubblewrap-unshare-net+pid+rlimit" if local_verification().status == "verified" else "os-isolation-unavailable"
 
 
 def _build_bwrap_command(workdir: Path, harness_path: Path, bwrap_bin: str) -> list[str]:
@@ -426,60 +435,17 @@ def _build_bwrap_command(workdir: Path, harness_path: Path, bwrap_bin: str) -> l
 
 
 def _command(workdir: Path, harness_path: Path) -> tuple[list[str], str]:
-    policy = _isolation_policy()
-    command = [sys.executable, "-I", str(harness_path)]
-    if sys.platform.startswith("linux"):
-        if policy == "disabled":
-            logger.warning("sandbox_isolation_disabled policy=disabled platform=linux")
-            return command, "process-guard+rlimit"
-        bwrap_bin = _bwrap_path()
-        if bwrap_bin is not None:
-            if not _bwrap_runtime_available(bwrap_bin):
-                raise RuntimeError("Bubblewrap is installed but namespace creation is unavailable. OS-isolated execution is blocked.")
-            return _build_bwrap_command(workdir, harness_path, bwrap_bin), "bubblewrap-unshare-net+pid+rlimit"
-        if policy == "required":
-            logger.error("sandbox_isolation_failed reason=bwrap_missing policy=required")
-            raise RuntimeError("OS isolation is required (SANDBOX_OS_ISOLATION=required), but bubblewrap (bwrap) is unavailable.")
-        logger.warning("sandbox_fallback_process_guard reason=bwrap_missing policy=auto")
-        return command, "process-guard+rlimit"
-    if sys.platform != "darwin" or not os.path.exists("/usr/bin/sandbox-exec"):
-        if policy == "required":
-            raise RuntimeError("OS isolation is required, but no supported OS sandbox backend is available on this platform.")
-        return command, "subprocess-rlimit"
-    if policy == "disabled":
-        return command, "subprocess-rlimit-unisolated"
-    repo = Path(__file__).resolve().parents[3]
-    home = Path.home()
-    denied = [
-        repo / ".env",
-        repo / "backend" / ".env",
-        home / ".ssh",
-        home / ".aws",
-        home / ".gnupg",
-        home / ".kube",
-        home / ".npmrc",
-    ]
-    deny_rules = "\n".join(
-        f'(deny file-read* (subpath "{path}"))' if path.is_dir() else f'(deny file-read* (literal "{path}"))'
-        for path in denied
-    )
-    profile = workdir / "seatbelt.sb"
-    # allow-default keeps the interpreter and NumPy readable. A blanket deny of
-    # the home directory also denies the virtualenv, and a later allow does not
-    # override that deny on this OS. Network and the known secret files are denied.
-    profile.write_text(
-        "(version 1)\n"
-        "(allow default)\n"
-        "(deny network*)\n"
-        f"{deny_rules}\n"
-    )
-    return ["/usr/bin/sandbox-exec", "-f", str(profile), *command], "sandbox-exec-deny-network+rlimit"
+    backend = require_sandbox()
+    binary = _bwrap_path()
+    if binary is None:
+        raise SandboxUnavailable("executable_missing")
+    return _build_bwrap_command(workdir, harness_path, binary), backend
 
 
 def _truncate(text: str, limit: int = 16384) -> str:
     if len(text) <= limit:
         return text
-    return text[:limit] + "\n…[truncated]"
+    return text[:limit] + "\nâ€¦[truncated]"
 
 
 def _sanitize(text: str, workdir: Path) -> str:
@@ -549,7 +515,10 @@ def run_worker(
         ) as stderr_handle:
             popen_kwargs["stdout"] = stdout_handle
             popen_kwargs["stderr"] = stderr_handle
-            process = subprocess.Popen(command, **popen_kwargs)
+            try:
+                process = subprocess.Popen(command, **popen_kwargs)
+            except OSError as exc:
+                raise SandboxUnavailable("provider_launch_failed") from exc
             timed_out = False
             try:
                 process.wait(timeout=timeout_seconds)
@@ -564,6 +533,8 @@ def run_worker(
     error_file = workdir / "worker_error.txt"
     if error_file.exists():
         stderr = _sanitize(stderr + "\n" + error_file.read_text(), workdir)
+    if process.returncode != 0 and stderr.lstrip().startswith("bwrap:"):
+        raise SandboxUnavailable("namespace_launch_failed", process.returncode)
     metrics = None
     if metrics_path.exists() and not timed_out and process.returncode == 0:
         metrics = json.loads(metrics_path.read_text())
@@ -582,7 +553,7 @@ def run_worker(
         timed_out=timed_out,
         consistent=None if metrics is None else bool(metrics.get("consistent", True)),
         resource_limits=_parse_limits(workdir / "limits.txt"),
-        sandbox=sandbox,
+        sandbox=sandbox if process.returncode == 0 and not timed_out else "unconfirmed",
     )
 
 

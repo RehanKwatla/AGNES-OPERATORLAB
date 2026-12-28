@@ -53,6 +53,9 @@ def create_run(db: Session, user: User, experiment_id: UUID) -> RunResponse:
     source = latest_source(db, experiment.id, "baseline")
     if source is None:
         raise AppError(422, "source_required", "This experiment has no baseline source.")
+    if not get_settings().rq_async:
+        from app.engine.sandbox import require_sandbox
+        require_sandbox()
     active = db.scalar(
         select(Run.id).where(Run.experiment_id == experiment.id, Run.status.in_(("queued", "running")))
     )
@@ -395,7 +398,7 @@ def persist_report(db: Session, run: Run, experiment: Experiment, report, candid
     run.updated_at = utcnow()
     if report.execution_status == "rejected":
         run.status = "failed"
-        run.error_code = "rejected"
+        run.error_code = str(report.environment.get("sandbox_error_code") or "rejected")
         run.error_message = (report.rejection_reason or "The run configuration was rejected.")[:2000]
         experiment.status = "failed"
     elif report.execution_status == "failed":

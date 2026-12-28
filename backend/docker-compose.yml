@@ -53,4 +53,4 @@ services:
       RQ_ASYNC: "true"
       AGNES_API_KEY: ${AGNES_API_KEY:-}
       SANDBOX_OS_ISOLATION: ${SANDBOX_OS_ISOLATION:-required}
-    command: ["rq", "worker", "operatorlab", "--url", "redis://redis:6379/0"]
+    command: ["python", "-m", "app.workers.start"]

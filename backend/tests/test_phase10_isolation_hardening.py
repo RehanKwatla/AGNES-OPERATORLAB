@@ -105,9 +105,10 @@ def dot_product(a, b):
 def test_installed_but_unusable_bwrap_is_not_reported_ready(monkeypatch, tmp_path):
     monkeypatch.setenv("SANDBOX_OS_ISOLATION", "required")
     monkeypatch.setattr(sandbox, "_bwrap_path", lambda: "/usr/bin/bwrap")
-    monkeypatch.setattr(sandbox, "_bwrap_runtime_available", lambda _path: False)
+    monkeypatch.setattr(sandbox, "local_verification", lambda: sandbox.IsolationVerification("unavailable", "permission_denied"))
     assert sandbox.sandbox_backend() == "os-isolation-unavailable"
     with pytest.raises(RuntimeError, match="SANDBOX_OS_ISOLATION=required"):
         sandbox.verify_sandbox_startup()
-    with pytest.raises(RuntimeError, match="namespace creation is unavailable"):
+    from app.engine.isolation import SandboxUnavailable
+    with pytest.raises(SandboxUnavailable, match="OS-isolated execution is unavailable"):
         sandbox._command(tmp_path, tmp_path / "harness.py")

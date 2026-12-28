@@ -98,6 +98,9 @@ def health(db: Session = Depends(db_session)) -> dict:
         "sandbox_os_isolation_policy": caps["policy"],
         "sandbox_bwrap_available": caps["bwrap_available"],
         "sandbox_bwrap_runtime_available": caps["bwrap_runtime_available"],
+        "sandbox_verification": caps["verification"],
+        "sandbox_execution_available": caps["execution_available"],
+        "sandbox_service_role": caps["role"],
     }
 
 

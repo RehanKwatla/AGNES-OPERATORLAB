@@ -12,6 +12,7 @@ from app.engine.benchmarking.timer import DEVICE, TIMING_METHOD
 from app.engine.operators.layer_norm import EPS as LAYER_NORM_EPS
 from app.engine.operators.registry import get_operator
 from app.engine.sandbox import WorkerResult, run_worker, sandbox_backend
+from app.engine.isolation import SandboxUnavailable
 from app.engine.schemas import CaseReport, MemoryStats, OutputMeta, RunReport, SampleStats
 from app.engine.verification.comparator import compare
 from app.engine.verification.test_cases import MatrixCase, build_dense_case, build_sparse_cases
@@ -46,7 +47,8 @@ def _environment() -> dict:
         "blas": blas,
         "timing_method": TIMING_METHOD,
         "device": DEVICE,
-        "sandbox": sandbox_backend(),
+        "sandbox": "not-executed",
+        "sandbox_capability": sandbox_backend(),
         "candidate_code_imported_in_api_process": False,
     }
 
@@ -266,7 +268,7 @@ def _run_case(
     )
 
 
-def run_operator(
+def _run_operator(
     operator: str,
     *,
     rows: int,
@@ -465,6 +467,10 @@ def run_operator(
     mean_errors = [case.mean_absolute_error for case in reports if case.mean_absolute_error is not None]
     publish = execution_status == "succeeded" and verification_status == "pass" and headline is not None
     environment = _environment()
+    if execution_status == "succeeded":
+        environment["sandbox"] = sandbox_backend()
+    else:
+        environment["sandbox"] = "unconfirmed"
     observed = {} if headline is None else headline.resource_limits
     address_space = observed.get("RLIMIT_AS", "")
     memory_enforced = address_space.isdigit() and int(address_space) <= int(configuration["memory_bytes"])
@@ -493,3 +499,16 @@ def run_operator(
         baseline_source_sha256=_sha256_text(chosen_baseline),
         candidate_source_sha256=_sha256_text(candidate_source),
     )
+
+
+def run_operator(*args, **kwargs) -> RunReport:
+    """Run through the local provider and translate unavailable isolation into a rejected report."""
+    try:
+        return _run_operator(*args, **kwargs)
+    except SandboxUnavailable as exc:
+        operator = args[0] if args else kwargs.get("operator", "unknown")
+        report = _reject(operator, {}, exc.message + " " + str(exc.details.get("reason")))
+        report.environment["sandbox_error_code"] = exc.code
+        report.environment["sandbox_reason"] = exc.details.get("reason")
+        report.environment["sandbox_probe_returncode"] = exc.details.get("probe_returncode")
+        return report

@@ -22,6 +22,8 @@ DEFAULT_CANDIDATES = {
 
 def execute_run(run_id: str) -> None:
     from app.engine.runner import run_operator
+    from app.engine.sandbox import require_sandbox
+    from app.engine.isolation import SandboxUnavailable
     from app.services.runs import fail_run, persist_report
 
     db = SessionLocal()
@@ -53,6 +55,7 @@ def execute_run(run_id: str) -> None:
             candidate_source, origin, metadata = baseline.content, baseline.origin, None
         else:
             candidate_source, origin, metadata = DEFAULT_CANDIDATES[operator.code], "builtin", None
+        require_sandbox()
         report = run_operator(
             operator.code,
             rows=experiment.rows,
@@ -72,6 +75,14 @@ def execute_run(run_id: str) -> None:
         )
         persist_report(db, run, experiment, report, candidate_source, origin, metadata)
         db.commit()
+    except SandboxUnavailable as exc:
+        db.rollback()
+        run = db.get(Run, UUID(run_id))
+        if run is not None:
+            experiment = db.get(Experiment, run.experiment_id)
+            if experiment is not None and run.status in {"queued", "running"}:
+                fail_run(db, run, experiment, exc.code, exc.message + " " + str(exc.details.get("reason")))
+                db.commit()
     except Exception as exc:
         db.rollback()
         run = db.get(Run, UUID(run_id))
@@ -86,6 +97,7 @@ def execute_run(run_id: str) -> None:
 
 def execute_candidate_batch(batch_id: str) -> None:
     from app.core.errors import AppError
+    from app.engine.sandbox import require_sandbox
     from app.models import CandidateBatch
     from app.services.candidates import run_candidate_batch_pipeline
 
@@ -94,6 +106,7 @@ def execute_candidate_batch(batch_id: str) -> None:
         batch = db.get(CandidateBatch, UUID(batch_id))
         if batch is None or batch.status not in {"queued", "generating"}:
             return
+        require_sandbox()
         run_candidate_batch_pipeline(db, batch)
     except AppError as exc:
         db.rollback()

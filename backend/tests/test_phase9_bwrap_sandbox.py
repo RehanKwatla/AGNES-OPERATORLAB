@@ -54,7 +54,8 @@ def test_fail_closed_when_os_isolation_required_and_bwrap_missing(monkeypatch, t
     monkeypatch.setenv("SANDBOX_OS_ISOLATION", "required")
     monkeypatch.setattr(sandbox, "_bwrap_path", lambda: None)
     assert sandbox.sandbox_backend() == "os-isolation-unavailable"
-    with pytest.raises(RuntimeError, match="bubblewrap"):
+    from app.engine.isolation import SandboxUnavailable
+    with pytest.raises(SandboxUnavailable, match="OS-isolated execution"):
         sandbox._command(tmp_path, tmp_path / "harness.py")
 
 
