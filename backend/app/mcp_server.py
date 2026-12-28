@@ -1,6 +1,8 @@
 import json
 import os
+from contextvars import ContextVar, Token
 from pathlib import Path
+from typing import Any
 
 import httpx
 from mcp.server.mcpserver import MCPServer
@@ -13,19 +15,66 @@ from app.engine.runner import run_operator
 
 APP_URI = "ui://operatorlab/workbench.html"
 UI_HTML_PATH = Path(__file__).with_name("mcp_ui.html")
+_REQUEST_BEARER_TOKEN: ContextVar[str | None] = ContextVar("operatorlab_mcp_bearer_token", default=None)
 
 mcp = MCPServer("AGNES OperatorLab")
+
+
+def set_request_bearer_token(token: str) -> Token[str | None]:
+    return _REQUEST_BEARER_TOKEN.set(token)
+
+
+def reset_request_bearer_token(ctx_token: Token[str | None]) -> None:
+    _REQUEST_BEARER_TOKEN.reset(ctx_token)
 
 
 def _configured_api_base() -> str:
     return (os.environ.get("OPERATORLAB_API_URL") or "http://127.0.0.1:8000").rstrip("/")
 
 
-def _require_auth_headers(token: str) -> dict[str, str]:
-    resolved = token or os.environ.get("OPERATORLAB_API_TOKEN", "")
+def _require_auth_headers(token: str = "") -> dict[str, str]:
+    resolved = (token or "").strip() or (_REQUEST_BEARER_TOKEN.get() or "").strip() or os.environ.get("OPERATORLAB_API_TOKEN", "").strip()
     if not resolved:
-        raise ValueError("Authentication token is required (pass token or set OPERATORLAB_API_TOKEN).")
+        raise ValueError(
+            "Authentication token is required (configure Bearer token via HTTP header or OPERATORLAB_API_TOKEN env var)."
+        )
     return {"Authorization": f"Bearer {resolved}"}
+
+
+def _tool_result(payload: Any, *, is_error: bool = False) -> CallToolResult:
+    structured = payload if isinstance(payload, dict) else {"result": payload}
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(structured, indent=2))],
+        structuredContent=structured,
+        isError=is_error,
+    )
+
+
+def _http_call(
+    method: str,
+    path: str,
+    *,
+    token: str = "",
+    require_auth: bool = True,
+    params: dict[str, Any] | None = None,
+    json_body: dict[str, Any] | None = None,
+    timeout: float = 15.0,
+) -> tuple[bool, Any]:
+    headers = _require_auth_headers(token) if require_auth else {}
+    url = f"{_configured_api_base()}{path}"
+    response = httpx.request(
+        method,
+        url,
+        params=params,
+        json=json_body,
+        headers=headers,
+        timeout=timeout,
+    )
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {"error": f"Backend returned non-JSON HTTP {response.status_code}."}
+    return response.is_success, payload
 
 
 @mcp.tool(
@@ -135,6 +184,340 @@ def analyze_kernel_static(
             structuredContent=payload,
             isError=True,
         )
+
+
+@mcp.tool(
+    title="Check OperatorLab backend health",
+    description="Check connectivity, database/Agnes configuration, and worker mode on the OperatorLab backend.",
+)
+def check_backend() -> CallToolResult:
+    try:
+        ok, payload = _http_call("GET", "/api/v1/health", require_auth=False, timeout=10.0)
+        return _tool_result(payload, is_error=not ok)
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Create an OperatorLab experiment",
+    description=(
+        "Create a reproducible numerical experiment with baseline source code and workload parameters. "
+        "Rejects catalog-only operators. Auto-selects or creates a default project if project_id is omitted."
+    ),
+)
+def create_experiment(
+    name: str,
+    operator_code: str,
+    baseline_source: str,
+    rows: int = 64,
+    cols: int = 64,
+    inner_dim: int = 64,
+    density: float | None = 0.25,
+    seed: int = 1,
+    atol: float = 1e-6,
+    project_id: str = "",
+    filename: str = "kernel.py",
+    language: str = "Python",
+    token: str = "",
+) -> CallToolResult:
+    try:
+        ok_ops, ops_payload = _http_call("GET", "/api/v1/operators", require_auth=False, params={"limit": 100})
+        if not ok_ops:
+            return _tool_result(ops_payload, is_error=True)
+        ops = ops_payload.get("items", []) if isinstance(ops_payload, dict) else []
+        matched = next(
+            (op for op in ops if op.get("code") == operator_code or str(op.get("id")) == operator_code),
+            None,
+        )
+        if matched is None:
+            return _tool_result({"error": f"Unknown operator '{operator_code}'."}, is_error=True)
+        if not matched.get("executable"):
+            return _tool_result(
+                {
+                    "error": (
+                        f"Operator '{matched.get('code')}' is catalog-only and cannot be executed in the numerical sandbox."
+                    )
+                },
+                is_error=True,
+            )
+
+        resolved_project_id = project_id.strip()
+        if not resolved_project_id:
+            ok_proj, proj_payload = _http_call("GET", "/api/v1/projects", token=token, params={"limit": 20})
+            if not ok_proj:
+                return _tool_result(proj_payload, is_error=True)
+            items = proj_payload.get("items", []) if isinstance(proj_payload, dict) else []
+            if items:
+                resolved_project_id = str(items[0]["id"])
+            else:
+                ok_new, new_proj = _http_call(
+                    "POST",
+                    "/api/v1/projects",
+                    token=token,
+                    json_body={"name": "MCP Experiments", "description": "Created via AGNES OperatorLab MCP"},
+                )
+                if not ok_new:
+                    return _tool_result(new_proj, is_error=True)
+                resolved_project_id = str(new_proj["id"])
+
+        ok_exp, exp_payload = _http_call(
+            "POST",
+            "/api/v1/experiments",
+            token=token,
+            json_body={
+                "project_id": resolved_project_id,
+                "operator_id": matched["id"],
+                "name": name,
+                "language": language,
+                "rows": rows,
+                "cols": cols,
+                "inner_dim": inner_dim,
+                "density": density,
+                "seed": seed,
+                "atol": atol,
+                "source": {"filename": filename, "content": baseline_source, "origin": "editor"},
+            },
+        )
+        return _tool_result(exp_payload, is_error=not ok_exp)
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Analyze numerical kernel code",
+    description=(
+        "Run AST-based static and optional Agnes AI bottleneck analysis on numerical source code or an existing experiment. "
+        "Predictions are hypotheses (measured=false), not benchmark measurements."
+    ),
+)
+def analyze_code(
+    source_code: str = "",
+    experiment_id: str = "",
+    operator_hint: str = "",
+    rows: int | None = None,
+    cols: int | None = None,
+    inner_dim: int | None = None,
+    density: float | None = None,
+    use_ai: bool = True,
+    token: str = "",
+) -> CallToolResult:
+    try:
+        if experiment_id.strip() and not source_code.strip():
+            ok, payload = _http_call(
+                "POST",
+                f"/api/v1/experiments/{experiment_id.strip()}/analysis",
+                token=token,
+                json_body={},
+                timeout=60.0,
+            )
+            if ok and isinstance(payload, dict):
+                payload.setdefault("measured", False)
+            return _tool_result(payload, is_error=not ok)
+
+        if not source_code.strip():
+            return _tool_result({"error": "Provide either source_code or experiment_id."}, is_error=True)
+
+        ok, payload = _http_call(
+            "POST",
+            "/api/v1/analysis/code",
+            token=token,
+            json_body={
+                "source_code": source_code,
+                "operator_hint": operator_hint or None,
+                "rows": rows,
+                "cols": cols,
+                "inner_dim": inner_dim,
+                "density": density,
+                "use_ai": use_ai,
+            },
+            timeout=60.0,
+        )
+        if ok and isinstance(payload, dict):
+            payload.setdefault("measured", False)
+        return _tool_result(payload, is_error=not ok)
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Suggest an Agnes AI optimization candidate",
+    description=(
+        "Generate an Agnes AI optimization candidate for an experiment. "
+        "The returned candidate is unreviewed and MUST be confirmed by a human via review_candidate before running."
+    ),
+)
+def suggest_optimization(experiment_id: str, token: str = "") -> CallToolResult:
+    try:
+        ok, payload = _http_call(
+            "POST",
+            f"/api/v1/experiments/{experiment_id}/suggestions",
+            token=token,
+            json_body={},
+            timeout=60.0,
+        )
+        if ok and isinstance(payload, dict):
+            payload["requires_human_review"] = True
+            payload["measured"] = False
+        return _tool_result(payload, is_error=not ok)
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Submit a candidate kernel implementation",
+    description="Save a candidate kernel implementation to an experiment for review and verification.",
+)
+def submit_candidate(
+    experiment_id: str,
+    candidate_source: str,
+    filename: str = "kernel.py",
+    origin: str = "editor",
+    token: str = "",
+) -> CallToolResult:
+    try:
+        ok, payload = _http_call(
+            "POST",
+            f"/api/v1/experiments/{experiment_id}/candidate",
+            token=token,
+            json_body={"filename": filename, "content": candidate_source, "origin": origin},
+        )
+        return _tool_result(payload, is_error=not ok)
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Request or check human candidate review",
+    description=(
+        "Check out-of-band human approval status ('status' or 'request_approval') or reject ('rejected') a candidate source_id. "
+        "MCP agents CANNOT manufacture human approval: the authenticated user must approve the candidate in the "
+        "OperatorLab Web UI or VS Code extension before decision='approved' / status reports approval_valid=True."
+    ),
+)
+def review_candidate(
+    source_id: str,
+    decision: str = "status",
+    human_confirmed: bool = False,
+    note: str = "",
+    token: str = "",
+) -> CallToolResult:
+    normalized = decision.strip().lower()
+    if normalized not in ("status", "request_approval", "approved", "rejected"):
+        return _tool_result(
+            {"error": "decision must be 'status', 'request_approval', 'approved', or 'rejected'."},
+            is_error=True,
+        )
+    if normalized == "rejected":
+        try:
+            ok, payload = _http_call(
+                "POST",
+                f"/api/v1/sources/{source_id}/review",
+                token=token,
+                json_body={"decision": "rejected", "note": note},
+            )
+            return _tool_result(payload, is_error=not ok)
+        except (httpx.HTTPError, ValueError) as exc:
+            return _tool_result({"error": str(exc)}, is_error=True)
+
+    # For 'status', 'request_approval', or 'approved': always query real out-of-band human approval state.
+    # Never allow an MCP agent to self-approve via POST /sources/{id}/review.
+    try:
+        ok, payload = _http_call("GET", f"/api/v1/sources/{source_id}/review", token=token)
+        if not ok:
+            return _tool_result(payload, is_error=True)
+        approval_valid = bool(isinstance(payload, dict) and payload.get("approval_valid"))
+        exp_id = payload.get("experiment_id") if isinstance(payload, dict) else None
+        sha = payload.get("candidate_sha256") if isinstance(payload, dict) else None
+        result_payload = {
+            **(payload if isinstance(payload, dict) else {}),
+            "approval_status": "approved" if approval_valid else "awaiting_human_approval",
+            "self_approval_blocked": True,
+            "human_action_required": None if approval_valid else (
+                f"Ask the authenticated user to review and approve candidate {source_id} (sha256={sha}) "
+                f"for experiment {exp_id} in the OperatorLab Web UI or VS Code extension, then call "
+                f"review_candidate(source_id='{source_id}', decision='status')."
+            ),
+        }
+        return _tool_result(result_payload, is_error=(normalized == "approved" and not approval_valid))
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Run experiment verification and benchmark",
+    description="Execute the active candidate in the isolated sandbox, verify numerical accuracy against the reference oracle, and measure runtime.",
+)
+def run_experiment(experiment_id: str, token: str = "") -> CallToolResult:
+    try:
+        ok, payload = _http_call(
+            "POST",
+            "/api/v1/runs",
+            token=token,
+            json_body={"experiment_id": experiment_id},
+            timeout=60.0,
+        )
+        return _tool_result(payload, is_error=not ok)
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Get experiment run status",
+    description="Poll the lifecycle status (queued, running, succeeded, failed) of a verification run.",
+)
+def get_run_status(run_id: str, token: str = "") -> CallToolResult:
+    try:
+        ok, payload = _http_call("GET", f"/api/v1/runs/{run_id}/status", token=token)
+        return _tool_result(payload, is_error=not ok)
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Get verification and benchmark results",
+    description="Retrieve numerical verification metrics (max_abs_error, oracle, atol) and benchmark speedup (withheld if verification fails).",
+)
+def get_results(run_id: str, token: str = "") -> CallToolResult:
+    try:
+        ok, payload = _http_call("GET", f"/api/v1/runs/{run_id}/results", token=token)
+        if ok and isinstance(payload, dict):
+            run_info = payload.get("run") or {}
+            ver = payload.get("verification") or {}
+            bench = payload.get("benchmark")
+            passed = run_info.get("status") == "succeeded" and ver.get("status") == "pass"
+            if not passed and isinstance(bench, dict):
+                bench["speedup"] = None
+                bench["runtime_improvement_percent"] = None
+        return _tool_result(payload, is_error=not ok)
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Cancel an active run",
+    description="Cancel a queued or running OperatorLab verification job.",
+)
+def cancel_run(run_id: str, token: str = "") -> CallToolResult:
+    try:
+        ok, payload = _http_call("POST", f"/api/v1/runs/{run_id}/cancel", token=token)
+        return _tool_result(payload, is_error=not ok)
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Get experiment history",
+    description="List past OperatorLab experiments and verification/benchmark outcomes.",
+)
+def get_history(project_id: str = "", limit: int = 20, offset: int = 0, token: str = "") -> CallToolResult:
+    try:
+        params: dict[str, Any] = {"limit": limit, "offset": offset}
+        if project_id.strip():
+            params["project_id"] = project_id.strip()
+        ok, payload = _http_call("GET", "/api/v1/history", token=token, params=params)
+        return _tool_result(payload, is_error=not ok)
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
 
 
 @mcp.tool(

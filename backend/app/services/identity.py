@@ -420,6 +420,10 @@ def update_experiment(db: Session, user: User, experiment_id: UUID, payload: Exp
         raise AppError(422, "invalid_density", "Sparse GEMM requires a density between 0 and 1.")
     for key, value in changes.items():
         setattr(experiment, key, value)
+    if any(k in changes for k in ("rows", "cols", "inner_dim", "density", "seed", "dtype", "atol")):
+        latest_sug = latest_source(db, experiment.id, "suggestion")
+        if latest_sug is not None and isinstance(latest_sug.model_metadata, dict) and latest_sug.model_metadata.get("review") is not None:
+            latest_sug.model_metadata = {**latest_sug.model_metadata, "review": None}
     experiment.updated_at = utcnow()
     project = owned_project(db, user.id, experiment.project_id)
     log_activity(

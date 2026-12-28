@@ -17,12 +17,14 @@ import {
   canApplyVerifiedOptimization,
   classifyBenchmarkOutcome,
   createInitialWorkbenchState,
+  formatExperimentReportMarkdown,
   invalidateOnCandidateEdit,
   invalidateOnWorkloadEdit,
   mapExecutionLifecycle,
   sha256Hex,
   validateWorkload,
   type WorkbenchState,
+  type WorkloadConfig,
 } from './workflow'
 
 function getApiUrl(): string {
@@ -67,7 +69,20 @@ export function activate(context: vscode.ExtensionContext) {
   )
 
   let wb: WorkbenchState = createInitialWorkbenchState(getApiUrl())
+  const savedWorkload = context.workspaceState.get<Partial<WorkloadConfig>>('operatorlab.lastWorkload')
+  if (savedWorkload && typeof savedWorkload.operatorCode === 'string') {
+    wb = { ...wb, workload: { ...wb.workload, ...savedWorkload } }
+  }
   let sidebar: OperatorLabSidebarProvider
+  let candidateDocUri: string | null = null
+
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeTextDocument((event) => {
+      if (candidateDocUri && event.document.uri.toString() === candidateDocUri) {
+        syncSidebar(invalidateOnCandidateEdit(wb, event.document.getText()))
+      }
+    }),
+  )
 
   const syncSidebar = (patch?: Partial<WorkbenchState>) => {
     if (patch) wb = { ...wb, ...patch }
@@ -133,6 +148,7 @@ export function activate(context: vscode.ExtensionContext) {
       selection: {
         uri: editor.document.uri.toString(),
         filename,
+        functionName: local.functionName ?? undefined,
         range: {
           startLine: isFullDocument ? 0 : selection.start.line,
           startCharacter: isFullDocument ? 0 : selection.start.character,
@@ -389,7 +405,11 @@ export function activate(context: vscode.ExtensionContext) {
     const action = String(msg.action ?? '')
     try {
       if (action === 'updateWorkload' && msg.workload) {
-        syncSidebar(invalidateOnWorkloadEdit(wb, msg.workload as WorkbenchState['workload']))
+        const nextWl = msg.workload as WorkbenchState['workload']
+        syncSidebar(invalidateOnWorkloadEdit(wb, nextWl))
+        if (validateWorkload(nextWl, wb.operators).length === 0) {
+          await context.workspaceState.update('operatorlab.lastWorkload', nextWl)
+        }
       } else if (action === 'candidateEdited') {
         syncSidebar(invalidateOnCandidateEdit(wb, String(msg.code ?? '')))
       } else if (action === 'checkConnection') {
@@ -398,6 +418,8 @@ export function activate(context: vscode.ExtensionContext) {
         await vscode.commands.executeCommand('operatorlab.signIn')
       } else if (action === 'signOut') {
         await vscode.commands.executeCommand('operatorlab.signOut')
+      } else if (action === 'openSettings') {
+        await vscode.commands.executeCommand('workbench.action.openSettings', 'operatorlab')
       } else if (action === 'captureSelection') {
         await captureActiveSelection()
       } else if (action === 'createProject') {
@@ -407,7 +429,13 @@ export function activate(context: vscode.ExtensionContext) {
         const projects = await makeClient().listProjects()
         syncSidebar({ projects, workload: { ...wb.workload, projectId: created.id } })
       } else if (action === 'saveWorkload') {
-        if (msg.workload) wb = { ...wb, workload: msg.workload as WorkbenchState['workload'] }
+        if (msg.workload) {
+          const nextWl = msg.workload as WorkbenchState['workload']
+          wb = { ...wb, workload: nextWl }
+          if (validateWorkload(nextWl, wb.operators).length === 0) {
+            await context.workspaceState.update('operatorlab.lastWorkload', nextWl)
+          }
+        }
         await saveOrUpdateExperiment()
       } else if (action === 'runAnalysis') {
         await runAgnesAnalysis()
@@ -421,10 +449,20 @@ export function activate(context: vscode.ExtensionContext) {
           wb.candidateCode,
           `AGNES Optimization Review — ${wb.workload.name}`,
         )
+      } else if (action === 'editCandidateInEditor') {
+        const initialCode = wb.candidateCode || wb.selection?.originalCode || ''
+        const doc = await vscode.workspace.openTextDocument({ content: initialCode, language: 'python' })
+        candidateDocUri = doc.uri.toString()
+        await vscode.window.showTextDocument(doc, vscode.ViewColumn.Beside)
       } else if (action === 'saveCandidateEdit') {
         await saveCandidateEdit()
       } else if (action === 'approveCandidate') {
         await reviewCandidate('approved')
+      } else if (action === 'approveAndRun') {
+        await reviewCandidate('approved')
+        if (wb.approvalState === 'approved') {
+          await executeAndVerify()
+        }
       } else if (action === 'rejectCandidate') {
         await reviewCandidate('rejected')
       } else if (action === 'runVerify') {
@@ -434,6 +472,15 @@ export function activate(context: vscode.ExtensionContext) {
         syncSidebar({ executionLifecycle: 'failed', lastError: 'Run cancelled.' })
       } else if (action === 'applyVerified') {
         await applyVerified()
+      } else if (action === 'copyReport') {
+        await vscode.env.clipboard.writeText(formatExperimentReportMarkdown(wb))
+        vscode.window.showInformationMessage('Experiment report copied to clipboard.')
+      } else if (action === 'openReportDoc') {
+        const doc = await vscode.workspace.openTextDocument({
+          content: formatExperimentReportMarkdown(wb),
+          language: 'markdown',
+        })
+        await vscode.window.showTextDocument(doc, vscode.ViewColumn.Beside)
       } else if (action === 'refreshHistory') {
         const history = await makeClient().listHistory()
         syncSidebar({ history })
