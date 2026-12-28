@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.4
+
+- Redesigned the `AGNES: Open OperatorLab` dashboard webview (`src/webview.ts`) with native VS Code dark/light theme variables, a 3-step workflow stepper, KPI summary tiles, smart Sign In/Sign Out header, actionable empty states, responsive scrollable tables, and refined brand mark.
+
 ## 1.2.3
 
 - Automatically select an existing project or create a default `"VS Code Experiments"` project when saving/analyzing an experiment with no project selected, removing the dead-end `"Select or create a project first."` error.
