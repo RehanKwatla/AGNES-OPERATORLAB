@@ -410,10 +410,18 @@ def persist_report(db: Session, run: Run, experiment: Experiment, report, candid
         experiment.status = "verified" if verified else "failed"
     experiment.updated_at = utcnow()
     verification_status = report.verification_status if report.verification_status in {"pass", "fail", "error"} else "error"
+    oracle_label = str(report.configuration.get("reference") or "")
+    if not oracle_label:
+        from app.core.capabilities import get_capability
+
+        try:
+            oracle_label = get_capability(str(report.operator)).reference_description
+        except KeyError:
+            oracle_label = f"{report.operator} reference oracle"
     db.add(
         VerificationResult(
             run_id=run.id,
-            oracle=str(report.configuration.get("reference") or "scipy.sparse.csr_matrix multiplication"),
+            oracle=oracle_label,
             atol=float(report.configuration.get("atol") or experiment.atol),
             status=verification_status,
             max_abs_error=report.max_absolute_error,

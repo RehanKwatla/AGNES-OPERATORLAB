@@ -1,9 +1,11 @@
-import { currentSuggestion } from '../source-selection'
-import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type ActivityItem, type Analysis, type CompareRunsResponse, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type RunSummary, type ScalingSweepResponse, type Settings, type UsageSummary } from '../api/client'
+import { currentSuggestion, latestBaseline } from '../source-selection'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ApiError, api, type ActivityItem, type Analysis, type CandidateBatch, type CandidateDetail, type CompareRunsResponse, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type RunSummary, type ScalingSweepResponse, type Settings, type UsageSummary } from '../api/client'
+import { NUCLEUS_DEFAULTS, formatBatchError, getNucleusOperatorSpec, isActiveBatchStatus, isValidBatchResponse } from '../nucleus'
 
 const TOKEN_KEY = 'operatorlab-token'
 const EXPERIMENT_KEY = 'operatorlab-experiment'
+const BATCH_KEY_PREFIX = 'operatorlab-batch-'
 const DEMO_TOKEN = 'demo-session'
 const DEMO_PROJECTS_KEY = 'operatorlab-demo-projects'
 
@@ -125,6 +127,15 @@ export function useLab(notify: (message: string) => void) {
   const [analysis, setAnalysis] = useState<Analysis | null>(null)
   const [suggestion, setSuggestion] = useState<{ source_id: string; content: string } | null>(null)
   const [reviewState, setReviewState] = useState<{ source_id: string; decision: 'awaiting' | 'approved' | 'rejected'; reviewer: string | null }>({ source_id: '', decision: 'awaiting', reviewer: null })
+  const [candidateBatch, setCandidateBatch] = useState<CandidateBatch | null>(null)
+  const [batchIntelligence, setBatchIntelligence] = useState<Record<string, unknown> | null>(null)
+  const [selectedCandidate, setSelectedCandidate] = useState<CandidateDetail | null>(null)
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [batchError, setBatchError] = useState<string | null>(null)
+  const batchSeqRef = useRef(0)
+  const selectSeqRef = useRef(0)
+  const reviewSeqRef = useRef(0)
+  const batchAbortRef = useRef<AbortController | null>(null)
   const [run, setRun] = useState<RunResults | null>(null)
   const [scalingSweep, setScalingSweep] = useState<ScalingSweepResponse | null>(null)
   const [comparison, setComparison] = useState<CompareRunsResponse | null>(null)
@@ -236,8 +247,92 @@ export function useLab(notify: (message: string) => void) {
     }
   }
 
+  const pollCandidateBatch = useCallback(async (authToken: string, batchId: string, seq: number) => {
+    for (let attempt = 0; attempt < 90; attempt += 1) {
+      const next = await api.candidateBatch(authToken, batchId)
+      if (batchSeqRef.current !== seq) return
+      if (!isValidBatchResponse(next)) {
+        setBatchError('Received an unexpected batch response from the backend.')
+        return
+      }
+      setCandidateBatch(next)
+      if (!isActiveBatchStatus(next.status)) {
+        try {
+          const intel = await api.candidateBatchIntelligence(authToken, batchId)
+          if (batchSeqRef.current === seq) setBatchIntelligence(intel)
+        } catch {
+          // Intelligence enrichment is optional; do not fail batch rendering if unavailable.
+        }
+        return
+      }
+      await new Promise(resolve => window.setTimeout(resolve, 1500))
+      if (batchSeqRef.current !== seq) return
+    }
+    setBatchError('Batch polling timed out while waiting for the backend worker. Click Refresh status to check again.')
+  }, [])
+
+  // W-02: hydrate human approval state from backend whenever active suggestion changes (survives page reload).
+  useEffect(() => {
+    if (!token || token === DEMO_TOKEN || !suggestion?.source_id) return
+    const seq = ++reviewSeqRef.current
+    void api.reviewStatus(token, suggestion.source_id)
+      .then(status => {
+        if (reviewSeqRef.current !== seq) return
+        const mapped: 'awaiting' | 'approved' | 'rejected' =
+          status.decision === 'approved' && status.approval_valid
+            ? 'approved'
+            : status.decision === 'rejected'
+              ? 'rejected'
+              : 'awaiting'
+        setReviewState({
+          source_id: status.source_id,
+          decision: mapped,
+          reviewer: status.approved_by_user_id ?? null,
+        })
+      })
+      .catch(() => {
+        // Leave current UI state unchanged if backend status check fails transiently.
+      })
+  }, [token, suggestion?.source_id])
+
+  // Restore last Nucleus Sampling batch for the active experiment across page refreshes (MSG-003).
+  useEffect(() => {
+    batchAbortRef.current?.abort()
+    batchAbortRef.current = new AbortController()
+    selectSeqRef.current += 1
+    if (!token || token === DEMO_TOKEN || !experiment) {
+      setCandidateBatch(null)
+      setBatchIntelligence(null)
+      setSelectedCandidate(null)
+      setBatchError(null)
+      return
+    }
+    const savedBatchId = sessionStorage.getItem(`${BATCH_KEY_PREFIX}${experiment.id}`)
+    if (!savedBatchId) {
+      setCandidateBatch(null)
+      setBatchIntelligence(null)
+      setSelectedCandidate(null)
+      return
+    }
+    const seq = ++batchSeqRef.current
+    setBatchBusy(true)
+    setBatchError(null)
+    void pollCandidateBatch(token, savedBatchId, seq)
+      .catch(err => {
+        if (batchSeqRef.current === seq) setBatchError(formatBatchError(err))
+      })
+      .finally(() => {
+        if (batchSeqRef.current === seq) setBatchBusy(false)
+      })
+    return () => {
+      batchSeqRef.current += 1
+      batchAbortRef.current?.abort()
+    }
+  }, [token, experiment?.id, pollCandidateBatch])
+
   return {
     token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, usageWindow, experimentRuns,
+    candidateBatch, batchIntelligence, selectedCandidate, batchBusy, batchError,
     loadUsage: (window: '7d' | '30d' | '90d') => guard(async () => {
       setUsageWindow(window)
       if (!token || token === DEMO_TOKEN) return
@@ -486,6 +581,87 @@ export function useLab(notify: (message: string) => void) {
       await refresh()
       notify('Suggestion stored. Approval is not a correctness result.')
     }),
+    generateCandidateBatch: async (instructions = '') => {
+      if (!token || !experiment) return
+      if (token === DEMO_TOKEN) {
+        setBatchError('Sign in to the live backend API to run Nucleus Sampling batch generation.')
+        return
+      }
+      const op = operators.find(item => item.id === experiment.operator_id)
+      const spec = getNucleusOperatorSpec(op?.code)
+      if (!spec) {
+        setBatchError(`Operator "${op?.name ?? 'unknown'}" is not enabled for Nucleus Sampling batch generation.`)
+        return
+      }
+      const baseline = latestBaseline(experiment.sources)?.content?.trim() ?? ''
+      if (!baseline) {
+        setBatchError('Add a baseline kernel source before generating optimization candidates.')
+        return
+      }
+      const seq = ++batchSeqRef.current
+      setBatchBusy(true)
+      setBatchError(null)
+      setSelectedCandidate(null)
+      try {
+        const started = await api.generateCandidates(token, experiment.id, {
+          source_code: baseline,
+          function_name: spec.entryPoint,
+          language: 'Python',
+          instructions,
+          ...NUCLEUS_DEFAULTS,
+        })
+        if (batchSeqRef.current !== seq) return
+        if (!isValidBatchResponse(started)) {
+          setBatchError('Received an unexpected response when starting Nucleus Sampling.')
+          return
+        }
+        sessionStorage.setItem(`${BATCH_KEY_PREFIX}${experiment.id}`, started.batch_id)
+        setCandidateBatch(started)
+        if (isActiveBatchStatus(started.status)) {
+          await pollCandidateBatch(token, started.batch_id, seq)
+        }
+        notify('Nucleus Sampling batch updated.')
+      } catch (err) {
+        if (batchSeqRef.current === seq) setBatchError(formatBatchError(err))
+      } finally {
+        if (batchSeqRef.current === seq) setBatchBusy(false)
+      }
+    },
+    refreshCandidateBatch: async () => {
+      if (!token || token === DEMO_TOKEN || !candidateBatch) return
+      const seq = ++batchSeqRef.current
+      setBatchBusy(true)
+      setBatchError(null)
+      try {
+        await pollCandidateBatch(token, candidateBatch.batch_id, seq)
+      } catch (err) {
+        if (batchSeqRef.current === seq) setBatchError(formatBatchError(err))
+      } finally {
+        if (batchSeqRef.current === seq) setBatchBusy(false)
+      }
+    },
+    selectCandidate: async (candidateId: string) => {
+      if (!token || token === DEMO_TOKEN) return
+      const seq = ++selectSeqRef.current
+      setBatchError(null)
+      try {
+        const detail = await api.candidateDetail(token, candidateId)
+        if (selectSeqRef.current !== seq) return
+        setSelectedCandidate(detail)
+      } catch (err) {
+        if (selectSeqRef.current === seq) setBatchError(formatBatchError(err))
+      }
+    },
+    useCandidateForReview: async (sourceCode: string) => {
+      if (!token || !experiment || !sourceCode.trim()) return
+      const updated = await api.saveCandidate(token, experiment.id, sourceCode)
+      setExperiment(updated)
+      const saved = currentSuggestion(updated.sources)
+      setSuggestion(saved ? { source_id: saved.id, content: saved.content } : null)
+      setReviewState({ source_id: saved?.id ?? '', decision: 'awaiting', reviewer: null })
+      setRun(null)
+      notify('Candidate loaded for human review. It is not verified until you run it.')
+    },
     review: (decision: 'approved' | 'rejected') => guard(async () => {
       if (!token || !suggestion) return
       if (token === DEMO_TOKEN) {

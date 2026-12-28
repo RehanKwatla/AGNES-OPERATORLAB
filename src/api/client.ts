@@ -13,15 +13,38 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, options: { method?: string; token?: string | null; body?: unknown } = {}): Promise<T> {
+export async function request<T>(
+  path: string,
+  options: { method?: string; token?: string | null; body?: unknown; timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<T> {
   const headers: Record<string, string> = {}
   if (options.token) headers.Authorization = `Bearer ${options.token}`
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
-  const response = await fetch(`${base}${path}`, {
-    method: options.method ?? 'GET',
-    headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  })
+  const controller = new AbortController()
+  const timeoutMs = options.timeoutMs ?? 90_000
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  const onExternalAbort = () => controller.abort()
+  if (options.signal) {
+    if (options.signal.aborted) controller.abort()
+    else options.signal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+  let response: Response
+  try {
+    response = await fetch(`${base}${path}`, {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: controller.signal,
+    })
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new ApiError(504, 'request_timeout', `Request timed out after ${Math.round(timeoutMs / 1000)}s.`)
+    }
+    throw err
+  } finally {
+    window.clearTimeout(timer)
+    if (options.signal) options.signal.removeEventListener('abort', onExternalAbort)
+  }
   if (response.status === 204) return undefined as T
   const text = await response.text()
   let payload: { error?: { code?: string; message?: string } } = {}
@@ -85,9 +108,104 @@ export type CompareRunsResponse = {
   left: CompareRunSide
   right: CompareRunSide
 }
+export type CandidateEvaluation = {
+  execution_status: string
+  verification_status: string
+  rejection_reason: string | null
+  oracle: string | null
+  atol: number | null
+  max_abs_error: number | null
+  max_rel_error: number | null
+  mean_abs_error: number | null
+  baseline_median_seconds: number | null
+  candidate_median_seconds: number | null
+  baseline_min_seconds: number | null
+  candidate_min_seconds: number | null
+  baseline_sample_seconds: number[] | null
+  candidate_sample_seconds: number[] | null
+  baseline_peak_tracemalloc_bytes: number | null
+  candidate_peak_tracemalloc_bytes: number | null
+  speedup: number | null
+  runtime_improvement_percent: number | null
+  rank: number | null
+  execution_environment: Record<string, unknown> | null
+}
+export type CandidateSummary = {
+  candidate_id: string
+  batch_id: string
+  experiment_id: string
+  content_sha256: string
+  normalized_sha256: string | null
+  is_duplicate: boolean
+  duplicate_of_candidate_id: string | null
+  generation_status: string
+  validation_status: string
+  validation_error: string | null
+  model_name: string
+  response_id: string | null
+  prompt_tokens: number | null
+  completion_tokens: number | null
+  temperature: number
+  top_p: number
+  max_tokens: number
+  strategy_note: string | null
+  error_code: string | null
+  error_message: string | null
+  evaluation: CandidateEvaluation | null
+  created_at: string
+}
+export type CandidateDetail = CandidateSummary & {
+  source_code: string
+  cases: Array<Record<string, unknown>> | null
+}
+export type CandidateBatch = {
+  batch_id: string
+  experiment_id: string
+  operator_code: string
+  function_name: string
+  prompt_version: string
+  model_name: string
+  status: string
+  requested_candidates: number
+  generated_candidates: number
+  unique_candidates: number
+  failed_candidates: number
+  fallback_used: boolean
+  fallback_reason: string | null
+  sampling_configuration: Record<string, unknown>
+  has_valid_winner: boolean
+  winner_candidate_id: string | null
+  no_winner_reason: string | null
+  error_code: string | null
+  error_message: string | null
+  rq_job_id: string | null
+  started_at: string | null
+  finished_at: string | null
+  created_at: string
+  candidates: CandidateSummary[]
+}
+export type CandidateBatchRequest = {
+  source_code: string
+  function_name: string
+  language?: 'Python'
+  instructions?: string
+  top_p?: number
+  temperature?: number
+  max_tokens?: number
+  num_candidates?: 5
+}
 
 export const api = {
-  health: () => request<{ status: string; agnes_configured?: boolean; rq_async?: boolean }>('/api/v1/health'),
+  health: () =>
+    request<{
+      status: string
+      agnes_configured?: boolean
+      rq_async?: boolean
+      sandbox_backend?: string
+      sandbox_os_isolation_policy?: string
+      sandbox_bwrap_available?: boolean
+      sandbox_isolation_verified?: boolean
+    }>('/api/v1/health'),
   register: (body: { email: string; password: string; display_name: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/register', { method: 'POST', body }),
   login: (body: { email: string; password: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/login', { method: 'POST', body }),
   me: (token: string) => request<{ display_name: string; email: string; workspace_id: string }>('/api/v1/auth/me', { token }),
@@ -107,6 +225,23 @@ export const api = {
   analyze: (token: string, experimentId: string) => request<Analysis>(`/api/v1/experiments/${experimentId}/analysis`, { method: 'POST', token }),
   suggest: (token: string, experimentId: string) => request<{ source_id: string; content: string }>(`/api/v1/experiments/${experimentId}/suggestions`, { method: 'POST', token }),
   review: (token: string, sourceId: string, decision: 'approved' | 'rejected') => request<{ decision: string }>(`/api/v1/sources/${sourceId}/review`, { method: 'POST', token, body: { decision, note: '' } }),
+  reviewStatus: (token: string, sourceId: string) =>
+    request<{
+      source_id: string
+      decision: 'pending' | 'approved' | 'rejected' | 'stale'
+      approval_valid: boolean
+      invalidation_reason: string | null
+      approved_by_user_id?: string | null
+      approved_at?: string | null
+    }>(`/api/v1/sources/${sourceId}/review`, { token }),
+  generateCandidates: (token: string, experimentId: string, body: CandidateBatchRequest) =>
+    request<CandidateBatch>(`/api/v1/experiments/${experimentId}/candidates/generate`, { method: 'POST', token, body }),
+  candidateBatch: (token: string, batchId: string) =>
+    request<CandidateBatch>(`/api/v1/candidates/batches/${batchId}`, { token }),
+  candidateBatchIntelligence: (token: string, batchId: string) =>
+    request<Record<string, unknown>>(`/api/v1/candidates/batches/${batchId}/intelligence`, { token }),
+  candidateDetail: (token: string, candidateId: string) =>
+    request<CandidateDetail>(`/api/v1/candidates/${candidateId}`, { token }),
   createRun: (token: string, experimentId: string) => request<{ id: string; status: string }>('/api/v1/runs', { method: 'POST', token, body: { experiment_id: experimentId } }),
   experimentRuns: (token: string, experimentId: string) => request<{ items: RunSummary[] }>(`/api/v1/experiments/${experimentId}/runs?limit=20`, { token }),
   rerun: (token: string, runId: string) => request<{ id: string; status: string }>(`/api/v1/runs/${runId}/rerun`, { method: 'POST', token }),

@@ -1,3 +1,4 @@
+import { NucleusBatchPanel } from './components/NucleusBatchPanel'
 import { currentSuggestion, latestBaseline } from './source-selection'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -457,7 +458,7 @@ export function LiveWorkspace({
       <div>
         <div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / OPERATOR WORKSPACE</div>
         <h1>Configure workload</h1>
-        <p>Sparse GEMM, blocked GEMM, dot product, and layer normalization run in the sandbox. Other catalogue entries stay visible and refuse execution.</p>
+        <p>Sparse GEMM, blocked GEMM, dot product, and layer normalization are configured for backend execution. Other catalogue entries stay visible and refuse execution.</p>
       </div>
       <div className="heading-actions">
         <button className="button button-secondary" onClick={() => fileRef.current?.click()}><Upload size={15}/> Upload baseline</button>
@@ -579,7 +580,7 @@ export function LiveAnalysis({ lab, go }: { lab: Lab; go: Go }) {
 
   return <>
     <div className="page-heading workspace-heading">
-      <div><div className="eyebrow"><span className="eyebrow-pixel"/>AGNES / AI ANALYSIS</div><h1>Kernel analysis</h1><p>Findings come from the server-side Agnes call. Every observation is an AI hypothesis until measured by the sandbox.</p></div>
+      <div><div className="eyebrow"><span className="eyebrow-pixel"/>AGNES / AI ANALYSIS</div><h1>Kernel analysis</h1><p>Findings come from the server-side Agnes call. Every observation is an AI hypothesis until measured by the execution backend.</p></div>
       <div className="heading-actions">
         <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.suggest() }}>{lab.busy ? 'Generating…' : 'Generate suggestion'}</button>
         <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.analyze() }}><Zap size={15}/> {lab.busy ? 'Analyzing…' : 'Request analysis'}</button>
@@ -712,15 +713,18 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
       </section>
     )}
 
+    {/* Nucleus Sampling multi-candidate batch panel (W-01) */}
+    <NucleusBatchPanel lab={lab} />
+
     {/* D & E. Human approval callout & status */}
     <div className="review-callout">
       <div className="review-check"><CheckCircle2 size={15}/></div>
       <div>
         <b>Candidate review · {lifecycleLabel}</b>
         <span>
-          {decision === 'approved' && `Approved by ${lab.reviewState.reviewer ?? lab.displayName} for version ${lab.suggestion?.source_id.slice(0, 8)}. Ready for sandboxed execution.`}
+          {decision === 'approved' && `Approved by ${lab.reviewState.reviewer ?? lab.displayName} for version ${lab.suggestion?.source_id.slice(0, 8)}. Ready for backend execution.`}
           {decision === 'rejected' && `Rejected by ${lab.reviewState.reviewer ?? lab.displayName}. Execution is blocked until a new suggestion is generated and approved.`}
-          {decision === 'awaiting' && 'Inspect the line-level diff below and approve or reject before executing in the sandbox.'}
+          {decision === 'awaiting' && 'Inspect the line-level diff below and approve or reject before executing on the backend.'}
         </span>
       </div>
       <span className="review-tag">{decision.toUpperCase()}</span>
@@ -786,7 +790,7 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
   const verificationStatus = lab.run?.verification?.status
   return <>
     <div className="page-heading workspace-heading">
-      <div><div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / EXECUTION MONITOR</div><h1>Run monitor</h1><p>{lab.busy ? 'Waiting for the sandboxed worker.' : 'The status below is the stored run from the API.'}</p></div>
+      <div><div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / EXECUTION MONITOR</div><h1>Run monitor</h1><p>{lab.busy ? 'Waiting for the backend worker.' : 'The status below is the stored run from the API.'}</p></div>
       <div className="heading-actions">
         {verificationStatus && <button className="button button-secondary" onClick={() => go('Verification Center')}><ShieldCheck size={15}/> View verification</button>}
         {lab.run?.run.id && (status === 'queued' || status === 'running') && (
@@ -964,7 +968,7 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
         <div className="bench-metric optimized">
           <span>CANDIDATE MEDIAN</span>
           <b>{formatSeconds(benchmark.candidate_median_seconds)}</b>
-          <i>SANDBOXED CANDIDATE</i>
+          <i>CANDIDATE RESULT</i>
         </div>
         <div className="bench-speed">
           <span>SPEEDUP</span>
