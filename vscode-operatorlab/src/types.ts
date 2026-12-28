@@ -253,6 +253,146 @@ export interface BatchIntelligenceReport {
   measured_evidence_only: true
 }
 
+export interface HealthResponse {
+  status: string
+  agnes_configured?: boolean
+  rq_async?: boolean
+}
+
+export interface SourceArtifactItem {
+  id: string
+  role: 'baseline' | 'suggestion' | string
+  filename: string
+  language: string
+  content: string
+  content_sha256: string
+  origin: string
+  model_name: string | null
+  model_metadata: Record<string, unknown> | null
+  created_at: string
+}
+
+export interface ExperimentDetail extends ExperimentItem {
+  objective: string
+  sources: SourceArtifactItem[]
+  created_at: string
+  updated_at: string
+}
+
+export interface ExperimentAnalysisFinding {
+  severity: string
+  title: string
+  evidence: string
+  action: string
+  measured: boolean
+}
+
+export interface ExperimentAnalysisResponse {
+  summary: string
+  findings: ExperimentAnalysisFinding[]
+  model: string
+  prompt_version: string
+  prompt_tokens: number | null
+  completion_tokens: number | null
+  duration_ms: number
+  retry_count: number
+}
+
+export interface SuggestionResponse {
+  source_id: string
+  content: string
+  parent_source_id: string
+  model: string
+  prompt_version: string
+  prompt_tokens: number | null
+  completion_tokens: number | null
+  duration_ms: number
+  retry_count: number
+}
+
+export interface ReviewResponse {
+  source_id: string
+  decision: 'approved' | 'rejected'
+  verification_status: string | null
+}
+
+export interface RunStatusResponse {
+  id: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | string
+  error_code: string | null
+  error_message: string | null
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface RunVerificationResponse {
+  id: string
+  run_id: string
+  oracle: string
+  atol: number
+  status: 'pass' | 'fail' | 'error' | string
+  max_abs_error: number | null
+  max_rel_error: number | null
+  mean_abs_error: number | null
+  execution_status: string | null
+  cases: Array<Record<string, unknown>>
+  created_at: string
+}
+
+export interface RunBenchmarkResponse {
+  id: string
+  run_id: string
+  baseline_kernel_id: string
+  candidate_kernel_id: string
+  timing_method: string
+  memory_method: string
+  baseline_sample_seconds: number[]
+  candidate_sample_seconds: number[]
+  baseline_median_seconds: number
+  candidate_median_seconds: number
+  baseline_min_seconds: number
+  candidate_min_seconds: number
+  baseline_peak_tracemalloc_bytes: number
+  candidate_peak_tracemalloc_bytes: number
+  baseline_peak_rss_bytes: number | null
+  candidate_peak_rss_bytes: number | null
+  speedup: number | null
+  runtime_improvement_percent: number | null
+  memory_reduction_percent: number | null
+  created_at: string
+}
+
+export interface RunResultsResponse {
+  run: {
+    id: string
+    experiment_id: string
+    status: string
+    error_code: string | null
+    error_message: string | null
+    config_snapshot: Record<string, unknown>
+    execution_environment: Record<string, unknown> | null
+    started_at: string | null
+    finished_at: string | null
+  }
+  verification: RunVerificationResponse | null
+  benchmark: RunBenchmarkResponse | null
+}
+
+export interface HistoryItem {
+  experiment_id: string
+  name: string
+  project_id: string
+  project_name: string
+  operator_id: string
+  operator_name: string
+  status: string
+  run_id: string | null
+  run_status: string | null
+  verification_status: string | null
+  speedup: number | null
+  updated_at: string
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,

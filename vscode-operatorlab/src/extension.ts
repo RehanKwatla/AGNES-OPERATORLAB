@@ -3,6 +3,8 @@ import { analyzeLocalSelection } from './analyzer'
 import { AgnesApiClient } from './apiClient'
 import { AuthService } from './auth'
 import { classifyCandidateStatus, formatSpeedup } from './candidateParser'
+import { AgnesDiffContentProvider, DIFF_SCHEME, openNativeDiff } from './diffProvider'
+import { OperatorLabSidebarProvider } from './sidebarProvider'
 import {
   ApiError,
   type BatchIntelligenceReport,
@@ -11,6 +13,16 @@ import {
   type LocalAnalysisResult,
 } from './types'
 import { renderDashboardHtml } from './webview'
+import {
+  canApplyVerifiedOptimization,
+  classifyBenchmarkOutcome,
+  createInitialWorkbenchState,
+  invalidateOnCandidateEdit,
+  mapExecutionLifecycle,
+  sha256Hex,
+  validateWorkload,
+  type WorkbenchState,
+} from './workflow'
 
 function getApiUrl(): string {
   const cfg = vscode.workspace.getConfiguration('operatorlab')
@@ -46,31 +58,419 @@ function registerMcpProvider(context: vscode.ExtensionContext, auth: AuthService
 export function activate(context: vscode.ExtensionContext) {
   const auth = new AuthService(context.secrets)
   const output = vscode.window.createOutputChannel('AGNES OperatorLab')
-  context.subscriptions.push(output)
+  const diffProvider = new AgnesDiffContentProvider()
+  context.subscriptions.push(
+    output,
+    diffProvider,
+    vscode.workspace.registerTextDocumentContentProvider(DIFF_SCHEME, diffProvider),
+  )
 
-  const sidebarActions = [
-    { label: 'Open AGNES Dashboard', command: 'operatorlab.openDashboard', icon: 'dashboard' },
-    { label: 'Analyze Current File', command: 'operatorlab.analyzeCurrentFile', icon: 'search' },
-    { label: 'Generate Candidates', command: 'operatorlab.generateCandidates', icon: 'sparkle' },
-    { label: 'Verify Candidate', command: 'operatorlab.verifyCandidate', icon: 'shield' },
-    { label: 'Compare Candidates', command: 'operatorlab.compareCandidates', icon: 'diff' },
-    { label: 'List Operators', command: 'operatorlab.listOperators', icon: 'list-unordered' },
-    { label: 'Sign In', command: 'operatorlab.signIn', icon: 'sign-in' },
-    { label: 'Sign Out', command: 'operatorlab.signOut', icon: 'sign-out' },
-  ]
-  if (typeof vscode.window.registerTreeDataProvider === 'function') {
-    context.subscriptions.push(
-      vscode.window.registerTreeDataProvider('operatorlab.actions', {
-        getTreeItem: (el: { label: string; command: string; icon: string }) => {
-          const item = new vscode.TreeItem(el.label, vscode.TreeItemCollapsibleState.None)
-          item.command = { command: el.command, title: el.label }
-          item.iconPath = new vscode.ThemeIcon(el.icon)
-          return item
-        },
-        getChildren: () => sidebarActions,
-      }),
-    )
+  let wb: WorkbenchState = createInitialWorkbenchState(getApiUrl())
+  let sidebar: OperatorLabSidebarProvider
+
+  const syncSidebar = (patch?: Partial<WorkbenchState>) => {
+    if (patch) wb = { ...wb, ...patch }
+    sidebar.updateState(wb)
   }
+
+  const refreshConnectionAndCatalog = async () => {
+    const apiUrl = getApiUrl()
+    const email = await auth.getEmail()
+    try {
+      const client = new AgnesApiClient({ baseUrl: apiUrl, getToken: () => auth.getToken() })
+      const [health, operators] = await Promise.all([client.health(), client.listOperators()])
+      let projects = wb.projects
+      let history = wb.history
+      if (email) {
+        try {
+          ;[projects, history] = await Promise.all([client.listProjects(), client.listHistory()])
+        } catch {
+          // Keep existing if token expired
+        }
+      }
+      const nextProjectId = wb.workload.projectId || projects[0]?.id || ''
+      syncSidebar({
+        apiUrl,
+        connected: health.status === 'ok',
+        health,
+        connectionError: null,
+        userEmail: email,
+        operators,
+        projects,
+        history,
+        workload: { ...wb.workload, projectId: nextProjectId },
+        lastError: null,
+      })
+    } catch (err) {
+      syncSidebar({
+        apiUrl,
+        connected: false,
+        health: null,
+        connectionError: err instanceof Error ? err.message : String(err),
+        userEmail: email,
+      })
+    }
+  }
+
+  const captureActiveSelection = async (): Promise<boolean> => {
+    const editor = vscode.window.activeTextEditor
+    if (!editor || editor.document.languageId !== 'python') {
+      vscode.window.showWarningMessage('Open a Python file and select a numerical function first.')
+      return false
+    }
+    const selection = editor.selection
+    const isFullDocument = selection.isEmpty
+    const source = isFullDocument ? editor.document.getText() : editor.document.getText(selection)
+    if (!source.trim()) {
+      vscode.window.showWarningMessage('Selected Python code is empty.')
+      return false
+    }
+    const local = analyzeLocalSelection(source)
+    const filename = editor.document.fileName.split(/[\\/]/).pop() || 'kernel.py'
+    const detectedCode = local.operatorCode || wb.workload.operatorCode
+    syncSidebar({
+      selection: {
+        uri: editor.document.uri.toString(),
+        filename,
+        range: {
+          startLine: isFullDocument ? 0 : selection.start.line,
+          startCharacter: isFullDocument ? 0 : selection.start.character,
+          endLine: isFullDocument ? Math.max(0, editor.document.lineCount - 1) : selection.end.line,
+          endCharacter: isFullDocument
+            ? editor.document.lineAt(Math.max(0, editor.document.lineCount - 1)).text.length
+            : selection.end.character,
+        },
+        documentVersion: editor.document.version,
+        originalCode: source,
+        isFullDocument,
+      },
+      workload: {
+        ...wb.workload,
+        operatorCode: detectedCode,
+        name: `${local.detectedOperator || detectedCode} — ${filename}`,
+      },
+      lastError: null,
+    })
+    return true
+  }
+
+  const saveOrUpdateExperiment = async (): Promise<boolean> => {
+    const errors = validateWorkload(wb.workload, wb.operators)
+    if (errors.length > 0) {
+      syncSidebar({ lastError: errors.join(' ') })
+      return false
+    }
+    const op = wb.operators.find(o => o.code === wb.workload.operatorCode)
+    if (!op?.id) {
+      syncSidebar({ lastError: `Operator '${wb.workload.operatorCode}' is not available on the backend.` })
+      return false
+    }
+    if (!wb.workload.projectId) {
+      syncSidebar({ lastError: 'Select or create a project first.' })
+      return false
+    }
+    const client = makeClient()
+    if (wb.experiment) {
+      const updated = await client.updateExperiment(wb.experiment.id, {
+        name: wb.workload.name,
+        rows: wb.workload.rows,
+        cols: wb.workload.cols,
+        inner_dim: wb.workload.inner_dim,
+        density: wb.workload.density ?? undefined,
+        seed: wb.workload.seed,
+        atol: wb.workload.atol,
+      })
+      if (wb.selection) {
+        await client.updateBaselineSource(updated.id, wb.selection.filename, wb.selection.originalCode)
+      }
+      syncSidebar({ experiment: updated, runResults: null, verifiedCandidateSha256: null, lastError: null })
+      return true
+    }
+    const created = await client.createExperiment({
+      project_id: wb.workload.projectId,
+      operator_id: op.id,
+      name: wb.workload.name,
+      rows: wb.workload.rows,
+      cols: wb.workload.cols,
+      inner_dim: wb.workload.inner_dim,
+      density: wb.workload.density,
+      dtype: 'float64',
+      atol: wb.workload.atol,
+      source: wb.selection
+        ? { filename: wb.selection.filename, content: wb.selection.originalCode, origin: 'editor' }
+        : undefined,
+    })
+    const detail = await client.getExperiment(created.id)
+    syncSidebar({
+      experiment: detail,
+      analysis: null,
+      analysisError: null,
+      candidateSourceId: null,
+      candidateCode: '',
+      approvalState: 'none',
+      executionLifecycle: 'idle',
+      runResults: null,
+      verifiedCandidateSha256: null,
+      lastError: null,
+    })
+    return true
+  }
+
+  const runAgnesAnalysis = async () => {
+    if (!wb.experiment) return
+    syncSidebar({ analysisStatus: 'loading', analysisError: null, lastError: null })
+    try {
+      const analysis = await makeClient().analyzeExperiment(wb.experiment.id)
+      syncSidebar({ analysis, analysisStatus: 'succeeded', analysisError: null })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      syncSidebar({ analysisStatus: 'failed', analysisError: msg })
+    }
+  }
+
+  const runSuggestCandidate = async () => {
+    if (!wb.experiment) return
+    try {
+      const sug = await makeClient().suggestCandidate(wb.experiment.id)
+      syncSidebar({
+        candidateSourceId: sug.source_id,
+        candidateCode: sug.content,
+        candidateModifiedSinceApproval: false,
+        approvalState: 'awaiting',
+        executionLifecycle: 'awaiting_approval',
+        runResults: null,
+        verifiedCandidateSha256: null,
+        lastError: null,
+      })
+    } catch (err) {
+      syncSidebar({ lastError: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  const saveCandidateEdit = async (): Promise<boolean> => {
+    if (!wb.experiment || !wb.candidateCode.trim()) return false
+    const detail = await makeClient().saveCandidate(
+      wb.experiment.id,
+      wb.selection ? `opt_${wb.selection.filename}` : 'candidate.py',
+      wb.candidateCode,
+    )
+    const latestSug = [...detail.sources].reverse().find(s => s.role === 'suggestion')
+    syncSidebar({
+      experiment: detail,
+      candidateSourceId: latestSug?.id ?? wb.candidateSourceId,
+      candidateModifiedSinceApproval: false,
+      approvalState: 'awaiting',
+      executionLifecycle: 'awaiting_approval',
+      runResults: null,
+      verifiedCandidateSha256: null,
+      lastError: null,
+    })
+    return true
+  }
+
+  const reviewCandidate = async (decision: 'approved' | 'rejected') => {
+    if (!wb.experiment) return
+    if (wb.candidateModifiedSinceApproval || !wb.candidateSourceId) {
+      const saved = await saveCandidateEdit()
+      if (!saved) return
+    }
+    if (!wb.candidateSourceId) return
+    await makeClient().reviewSource(wb.candidateSourceId, decision, 'Reviewed in VS Code')
+    syncSidebar({
+      approvalState: decision,
+      candidateModifiedSinceApproval: false,
+      executionLifecycle: decision === 'approved' ? 'idle' : 'awaiting_approval',
+      lastError: null,
+    })
+  }
+
+  const executeAndVerify = async () => {
+    if (!wb.experiment) {
+      vscode.window.showWarningMessage('Create or load an experiment first.')
+      return
+    }
+    const op = wb.operators.find(o => o.code === wb.workload.operatorCode)
+    if (op && !op.executable) {
+      const msg = `${op.name} (${op.code}) is catalog-only and has no executable kernel.`
+      syncSidebar({ lastError: msg })
+      vscode.window.showWarningMessage(msg)
+      return
+    }
+    if (wb.approvalState !== 'approved' || wb.candidateModifiedSinceApproval) {
+      const msg = 'Approve the current candidate before executing.'
+      syncSidebar({ lastError: msg })
+      vscode.window.showWarningMessage(msg)
+      return
+    }
+    const client = makeClient()
+    const created = await client.triggerRun(wb.experiment.id)
+    syncSidebar({
+      activeRunId: created.id,
+      executionLifecycle: created.status === 'running' ? 'executing' : 'queued',
+      runResults: null,
+      lastError: null,
+    })
+    let status = created.status
+    for (let i = 0; i < 60 && status !== 'succeeded' && status !== 'failed'; i++) {
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      const st = await client.getRunStatus(created.id)
+      status = st.status
+      syncSidebar({ executionLifecycle: status === 'running' ? 'executing' : status === 'queued' ? 'queued' : wb.executionLifecycle })
+    }
+    const results = await client.getRunResults(created.id)
+    const passed = results.run.status === 'succeeded' && results.verification?.status === 'pass'
+    const history = await client.listHistory().catch(() => wb.history)
+    syncSidebar({
+      runResults: results,
+      executionLifecycle: mapExecutionLifecycle(results, wb.approvalState),
+      verifiedCandidateSha256: passed ? sha256Hex(wb.candidateCode) : null,
+      verifiedExperimentId: passed ? wb.experiment.id : null,
+      history,
+      lastError: null,
+    })
+    const benchLabel = classifyBenchmarkOutcome(results)
+    if (passed) {
+      vscode.window.showInformationMessage(
+        `AGNES Verification PASS · ${benchLabel}${results.benchmark?.speedup != null ? ` (${results.benchmark.speedup.toFixed(2)}×)` : ''}`,
+      )
+    } else {
+      vscode.window.showWarningMessage(`AGNES ${benchLabel} — Speedup withheld.`)
+    }
+  }
+
+  const applyVerified = async () => {
+    const editor = vscode.window.activeTextEditor
+    const docUri = editor?.document.uri.toString() ?? wb.selection?.uri ?? ''
+    const docVer = editor?.document.version ?? -1
+    const gate = canApplyVerifiedOptimization(wb, docUri, docVer)
+    if (!gate.ok) {
+      syncSidebar({ lastError: gate.reason })
+      vscode.window.showWarningMessage(gate.reason)
+      return
+    }
+    if (!editor || !wb.selection) return
+    await openNativeDiff(
+      diffProvider,
+      `apply-${wb.experiment?.id ?? 'final'}`,
+      wb.selection.originalCode,
+      wb.candidateCode,
+      `AGNES Final Apply Diff — ${wb.selection.filename}`,
+    )
+    const choice = await vscode.window.showInformationMessage(
+      `Apply verified optimization to ${wb.selection.filename}? (You can undo with Cmd+Z.)`,
+      { modal: true },
+      'Apply Optimization',
+    )
+    if (choice !== 'Apply Optimization') return
+
+    const edit = new vscode.WorkspaceEdit()
+    const range = new vscode.Range(
+      wb.selection.range.startLine,
+      wb.selection.range.startCharacter,
+      wb.selection.range.endLine,
+      wb.selection.range.endCharacter,
+    )
+    edit.replace(editor.document.uri, range, wb.candidateCode)
+    const applied = await vscode.workspace.applyEdit(edit)
+    if (applied) {
+      syncSidebar({
+        selection: {
+          ...wb.selection,
+          documentVersion: editor.document.version,
+          originalCode: wb.candidateCode,
+        },
+      })
+      vscode.window.showInformationMessage(`Applied verified optimization to ${wb.selection.filename}.`)
+    }
+  }
+
+  sidebar = new OperatorLabSidebarProvider(wb, async msg => {
+    const action = String(msg.action ?? '')
+    try {
+      if (action === 'updateWorkload' && msg.workload) {
+        syncSidebar({ workload: msg.workload as WorkbenchState['workload'] })
+      } else if (action === 'candidateEdited') {
+        syncSidebar(invalidateOnCandidateEdit(wb, String(msg.code ?? '')))
+      } else if (action === 'checkConnection') {
+        await refreshConnectionAndCatalog()
+      } else if (action === 'signIn') {
+        await vscode.commands.executeCommand('operatorlab.signIn')
+      } else if (action === 'signOut') {
+        await vscode.commands.executeCommand('operatorlab.signOut')
+      } else if (action === 'captureSelection') {
+        await captureActiveSelection()
+      } else if (action === 'createProject') {
+        const name = await vscode.window.showInputBox({ prompt: 'New OperatorLab project name' })
+        if (!name?.trim()) return
+        const created = await makeClient().createProject(name.trim(), 'Created from VS Code')
+        const projects = await makeClient().listProjects()
+        syncSidebar({ projects, workload: { ...wb.workload, projectId: created.id } })
+      } else if (action === 'saveWorkload') {
+        if (msg.workload) wb = { ...wb, workload: msg.workload as WorkbenchState['workload'] }
+        await saveOrUpdateExperiment()
+      } else if (action === 'runAnalysis') {
+        await runAgnesAnalysis()
+      } else if (action === 'suggestCandidate') {
+        await runSuggestCandidate()
+      } else if (action === 'openDiff') {
+        await openNativeDiff(
+          diffProvider,
+          `review-${wb.experiment?.id ?? 'draft'}`,
+          wb.selection?.originalCode ?? wb.experiment?.sources.find(s => s.role === 'baseline')?.content ?? '',
+          wb.candidateCode,
+          `AGNES Optimization Review — ${wb.workload.name}`,
+        )
+      } else if (action === 'saveCandidateEdit') {
+        await saveCandidateEdit()
+      } else if (action === 'approveCandidate') {
+        await reviewCandidate('approved')
+      } else if (action === 'rejectCandidate') {
+        await reviewCandidate('rejected')
+      } else if (action === 'runVerify') {
+        await executeAndVerify()
+      } else if (action === 'cancelRun' && wb.activeRunId) {
+        await makeClient().cancelRun(wb.activeRunId)
+        syncSidebar({ executionLifecycle: 'failed', lastError: 'Run cancelled.' })
+      } else if (action === 'applyVerified') {
+        await applyVerified()
+      } else if (action === 'refreshHistory') {
+        const history = await makeClient().listHistory()
+        syncSidebar({ history })
+      } else if (action === 'loadHistory' && typeof msg.id === 'string') {
+        const client = makeClient()
+        const detail = await client.getExperiment(msg.id)
+        const latestSug = [...detail.sources].reverse().find(s => s.role === 'suggestion')
+        const histItem = wb.history.find(h => h.experiment_id === msg.id)
+        const results = histItem?.run_id ? await client.getRunResults(histItem.run_id) : null
+        syncSidebar({
+          experiment: detail,
+          workload: {
+            projectId: detail.project_id,
+            name: detail.name,
+            operatorCode: detail.operator_code,
+            rows: detail.rows,
+            cols: detail.cols,
+            inner_dim: detail.inner_dim,
+            density: detail.density,
+            seed: detail.seed,
+            atol: detail.atol,
+          },
+          candidateSourceId: latestSug?.id ?? null,
+          candidateCode: latestSug?.content ?? '',
+          approvalState: latestSug ? 'approved' : 'none',
+          runResults: results,
+          executionLifecycle: mapExecutionLifecycle(results, latestSug ? 'approved' : 'none'),
+        })
+      }
+    } catch (err) {
+      syncSidebar({ lastError: err instanceof Error ? err.message : String(err) })
+    }
+  })
+
+  if (typeof vscode.window.registerWebviewViewProvider === 'function') {
+    context.subscriptions.push(vscode.window.registerWebviewViewProvider('operatorlab.workbench', sidebar))
+  }
+  void refreshConnectionAndCatalog()
 
   let panel: vscode.WebviewPanel | undefined
   let currentAnalysis: LocalAnalysisResult | undefined
@@ -160,6 +560,7 @@ export function activate(context: vscode.ExtensionContext) {
         await auth.saveSession(res.access_token, res.user.email)
         vscode.window.showInformationMessage(`Signed in to AGNES OperatorLab as ${res.user.email}.`)
         await refreshPanel()
+        await refreshConnectionAndCatalog()
       } catch (err) {
         handleError(err)
       }
@@ -171,6 +572,7 @@ export function activate(context: vscode.ExtensionContext) {
       await auth.clearSession()
       vscode.window.showInformationMessage('Signed out of AGNES OperatorLab.')
       await refreshPanel()
+      syncSidebar({ userEmail: undefined, projects: [], history: [], experiment: null })
     }),
   )
 
@@ -501,6 +903,103 @@ export function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(vscode.commands.registerCommand('operatorlab.openDashboard', ensurePanel))
   context.subscriptions.push(vscode.commands.registerCommand('operatorlab.openWorkbench', ensurePanel))
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.openOperatorLab', async () => {
+      await vscode.commands.executeCommand('workbench.view.extension.operatorlab')
+      sidebar.reveal()
+    }),
+  )
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.checkBackendConnection', async () => {
+      await refreshConnectionAndCatalog()
+      if (wb.connected) {
+        vscode.window.showInformationMessage(`AGNES OperatorLab connected (${wb.apiUrl}).`)
+      } else {
+        vscode.window.showWarningMessage(`AGNES OperatorLab disconnected: ${wb.connectionError ?? 'Check backend URL.'}`)
+      }
+    }),
+  )
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.analyzeSelectedCode', async () => {
+      const captured = await captureActiveSelection()
+      if (!captured) return
+      await vscode.commands.executeCommand('workbench.view.extension.operatorlab')
+      sidebar.reveal()
+      if (wb.userEmail && wb.workload.projectId) {
+        const ok = await saveOrUpdateExperiment().catch(() => false)
+        if (ok) await runAgnesAnalysis()
+      }
+    }),
+  )
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.configureWorkload', async () => {
+      await vscode.commands.executeCommand('workbench.view.extension.operatorlab')
+      sidebar.reveal()
+    }),
+  )
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.reviewOptimization', async () => {
+      if (!wb.candidateCode.trim()) {
+        vscode.window.showInformationMessage('No candidate source loaded. Suggest or save a candidate first.')
+        return
+      }
+      await openNativeDiff(
+        diffProvider,
+        `review-${wb.experiment?.id ?? 'draft'}`,
+        wb.selection?.originalCode ?? wb.experiment?.sources.find(s => s.role === 'baseline')?.content ?? '',
+        wb.candidateCode,
+        `AGNES Optimization Review — ${wb.workload.name}`,
+      )
+    }),
+  )
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.runAndVerify', async () => {
+      try {
+        await executeAndVerify()
+      } catch (err) {
+        handleError(err)
+      }
+    }),
+  )
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.viewBenchmarkResults', async () => {
+      await vscode.commands.executeCommand('workbench.view.extension.operatorlab')
+      sidebar.reveal()
+      if (wb.runResults) {
+        const b = wb.runResults.benchmark
+        const cls = classifyBenchmarkOutcome(wb.runResults)
+        vscode.window.showInformationMessage(
+          `AGNES Benchmark: ${cls}${b?.speedup != null ? ` · Speedup ${b.speedup.toFixed(2)}×` : ''}`,
+        )
+      }
+    }),
+  )
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.applyVerifiedOptimization', async () => {
+      await applyVerified()
+    }),
+  )
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.experimentHistory', async () => {
+      try {
+        const history = await makeClient().listHistory()
+        syncSidebar({ history })
+        await vscode.commands.executeCommand('workbench.view.extension.operatorlab')
+        sidebar.reveal()
+      } catch (err) {
+        handleError(err)
+      }
+    }),
+  )
 }
 
 export function deactivate() {}

@@ -80,10 +80,61 @@
       {
         "command": "operatorlab.listOperators",
         "title": "OperatorLab: List Operators"
+      },
+      {
+        "command": "operatorlab.analyzeSelectedCode",
+        "title": "AGNES: Analyze Selected Code"
+      },
+      {
+        "command": "operatorlab.configureWorkload",
+        "title": "AGNES: Configure Workload"
+      },
+      {
+        "command": "operatorlab.reviewOptimization",
+        "title": "AGNES: Review Optimization"
+      },
+      {
+        "command": "operatorlab.runAndVerify",
+        "title": "AGNES: Run & Verify"
+      },
+      {
+        "command": "operatorlab.viewBenchmarkResults",
+        "title": "AGNES: View Benchmark Results"
+      },
+      {
+        "command": "operatorlab.applyVerifiedOptimization",
+        "title": "AGNES: Apply Verified Optimization"
+      },
+      {
+        "command": "operatorlab.experimentHistory",
+        "title": "AGNES: Experiment History"
+      },
+      {
+        "command": "operatorlab.openOperatorLab",
+        "title": "AGNES: Open OperatorLab"
+      },
+      {
+        "command": "operatorlab.checkBackendConnection",
+        "title": "AGNES: Check Backend Connection"
       }
     ],
     "menus": {
       "editor/context": [
+        {
+          "command": "operatorlab.analyzeSelectedCode",
+          "when": "editorLangId == python",
+          "group": "navigation"
+        },
+        {
+          "command": "operatorlab.runAndVerify",
+          "when": "editorLangId == python",
+          "group": "navigation"
+        },
+        {
+          "command": "operatorlab.applyVerifiedOptimization",
+          "when": "editorLangId == python",
+          "group": "navigation"
+        },
         {
           "command": "operatorlab.analyzeCurrentFile",
           "when": "editorLangId == python",
@@ -123,8 +174,9 @@
     "views": {
       "operatorlab": [
         {
-          "id": "operatorlab.actions",
-          "name": "Quick Actions"
+          "type": "webview",
+          "id": "operatorlab.workbench",
+          "name": "OperatorLab Workbench"
         }
       ]
     },
@@ -142,7 +194,7 @@
   "scripts": {
     "build": "tsc -p ./",
     "watch": "tsc -watch -p ./",
-    "test": "npm run build && node --test dist/test/extension.test.js dist/test/integration.test.js dist/test/phase2.test.js dist/test/phase3_5.test.js dist/test/phase4.test.js dist/test/phase5.test.js",
+    "test": "npm run build && node --test dist/test/extension.test.js dist/test/integration.test.js dist/test/phase2.test.js dist/test/phase3_5.test.js dist/test/phase4.test.js dist/test/phase5.test.js dist/test/workflow.test.js",
     "package": "npm run build && npx @vscode/vsce package"
   },
   "devDependencies": {

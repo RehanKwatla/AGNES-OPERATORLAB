@@ -6,12 +6,20 @@ import {
   type CandidateBatchResponse,
   type CandidateDetail,
   type CandidateGenerationRequest,
+  type ExperimentAnalysisResponse,
   type ExperimentCreateRequest,
+  type ExperimentDetail,
   type ExperimentItem,
+  type HealthResponse,
+  type HistoryItem,
   type IntelligentAnalysisRequest,
   type IntelligentAnalysisResponse,
   type OperatorItem,
   type ProjectItem,
+  type ReviewResponse,
+  type RunResultsResponse,
+  type RunStatusResponse,
+  type SuggestionResponse,
   type TokenResponse,
 } from './types'
 
@@ -189,5 +197,105 @@ export class AgnesApiClient {
       method: 'POST',
       body: payload,
     })
+  }
+
+  async health(): Promise<HealthResponse> {
+    return await this.request<HealthResponse>('/api/v1/health', { auth: false })
+  }
+
+  async createProject(name: string, description = ''): Promise<ProjectItem> {
+    return await this.request<ProjectItem>('/api/v1/projects', {
+      method: 'POST',
+      body: { name, description },
+    })
+  }
+
+  async getExperiment(experimentId: string): Promise<ExperimentDetail> {
+    return await this.request<ExperimentDetail>(`/api/v1/experiments/${encodeURIComponent(experimentId)}`)
+  }
+
+  async updateExperiment(
+    experimentId: string,
+    payload: {
+      name?: string
+      rows?: number
+      cols?: number
+      inner_dim?: number
+      density?: number
+      seed?: number
+      atol?: number
+    },
+  ): Promise<ExperimentDetail> {
+    return await this.request<ExperimentDetail>(`/api/v1/experiments/${encodeURIComponent(experimentId)}`, {
+      method: 'PATCH',
+      body: payload,
+    })
+  }
+
+  async updateBaselineSource(
+    experimentId: string,
+    filename: string,
+    content: string,
+  ): Promise<ExperimentDetail> {
+    return await this.request<ExperimentDetail>(`/api/v1/experiments/${encodeURIComponent(experimentId)}/source`, {
+      method: 'PUT',
+      body: { filename, content, origin: 'editor' },
+    })
+  }
+
+  async saveCandidate(experimentId: string, filename: string, content: string): Promise<ExperimentDetail> {
+    return await this.request<ExperimentDetail>(`/api/v1/experiments/${encodeURIComponent(experimentId)}/candidate`, {
+      method: 'POST',
+      body: { filename, content, origin: 'editor' },
+    })
+  }
+
+  async analyzeExperiment(experimentId: string): Promise<ExperimentAnalysisResponse> {
+    return await this.request<ExperimentAnalysisResponse>(
+      `/api/v1/experiments/${encodeURIComponent(experimentId)}/analysis`,
+      { method: 'POST' },
+    )
+  }
+
+  async getStoredAnalysis(experimentId: string): Promise<ExperimentAnalysisResponse> {
+    return await this.request<ExperimentAnalysisResponse>(
+      `/api/v1/experiments/${encodeURIComponent(experimentId)}/analysis`,
+    )
+  }
+
+  async suggestCandidate(experimentId: string): Promise<SuggestionResponse> {
+    return await this.request<SuggestionResponse>(
+      `/api/v1/experiments/${encodeURIComponent(experimentId)}/suggestions`,
+      { method: 'POST' },
+    )
+  }
+
+  async reviewSource(sourceId: string, decision: 'approved' | 'rejected', note = ''): Promise<ReviewResponse> {
+    return await this.request<ReviewResponse>(`/api/v1/sources/${encodeURIComponent(sourceId)}/review`, {
+      method: 'POST',
+      body: { decision, note },
+    })
+  }
+
+  async getRunStatus(runId: string): Promise<RunStatusResponse> {
+    return await this.request<RunStatusResponse>(`/api/v1/runs/${encodeURIComponent(runId)}/status`)
+  }
+
+  async getRunResults(runId: string): Promise<RunResultsResponse> {
+    return await this.request<RunResultsResponse>(`/api/v1/runs/${encodeURIComponent(runId)}/results`)
+  }
+
+  async cancelRun(runId: string): Promise<RunStatusResponse> {
+    return await this.request<RunStatusResponse>(`/api/v1/runs/${encodeURIComponent(runId)}/cancel`, {
+      method: 'POST',
+    })
+  }
+
+  async listHistory(query?: string, status?: string): Promise<HistoryItem[]> {
+    const params = new URLSearchParams({ limit: '50' })
+    if (query) params.set('q', query)
+    if (status) params.set('status', status)
+    const data = await this.request<{ items?: HistoryItem[] }>(`/api/v1/history?${params.toString()}`)
+    return Array.isArray(data?.items) ? data.items : []
   }
 }
