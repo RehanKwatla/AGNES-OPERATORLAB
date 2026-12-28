@@ -3,7 +3,9 @@ import { describe, it } from 'node:test'
 import {
   canApplyVerifiedOptimization,
   classifyBenchmarkOutcome,
+  computeActiveStage,
   createInitialWorkbenchState,
+  formatExperimentReportMarkdown,
   invalidateOnCandidateEdit,
   invalidateOnWorkloadEdit,
   mapExecutionLifecycle,
@@ -166,5 +168,54 @@ describe('Phase 4-9 Workbench Workflow & Invariants', () => {
     assert.equal(modWl.runResults, null)
     assert.equal(modWl.verifiedCandidateSha256, null)
     assert.equal(canApplyVerifiedOptimization(modWl, 'file:///kernel.py', 3).ok, false)
+  })
+
+  it('computes progressive workflow stages without bypassing approvals', () => {
+    const initial = createInitialWorkbenchState('http://127.0.0.1:8000')
+    assert.equal(computeActiveStage(initial), 'analyze')
+
+    const withAnalysis = {
+      ...initial,
+      analysis: {
+        summary: 'Loop bound',
+        findings: [],
+        model: 'agnes-2.5-flash',
+        prompt_version: 'v1',
+        prompt_tokens: 10,
+        completion_tokens: 20,
+        duration_ms: 100,
+        retry_count: 0,
+      },
+    }
+    assert.equal(computeActiveStage(withAnalysis), 'experiment')
+
+    const withCandidate = { ...withAnalysis, candidateCode: 'def sparse_gemm(A, B): return A @ B' }
+    assert.equal(computeActiveStage(withCandidate), 'optimize')
+
+    const withResults = { ...withCandidate, runResults: makePassResult(2.0) }
+    assert.equal(computeActiveStage(withResults), 'results')
+  })
+
+  it('formats scientific experiment report and withholds speedup on failed verification', () => {
+    const base = createInitialWorkbenchState('http://127.0.0.1:8000')
+    const failRes = makePassResult(3.2)
+    failRes.verification!.status = 'fail'
+    const reportFail = formatExperimentReportMarkdown({
+      ...base,
+      candidateCode: 'def sparse_gemm(A, B): return 0',
+      runResults: failRes,
+    })
+    assert.ok(reportFail.includes('Status:** FAIL'))
+    assert.ok(reportFail.includes('withheld unless verified'))
+    assert.ok(!reportFail.includes('3.200×'))
+
+    const passRes = makePassResult(2.5)
+    const reportPass = formatExperimentReportMarkdown({
+      ...base,
+      candidateCode: 'def sparse_gemm(A, B): return A @ B',
+      runResults: passRes,
+    })
+    assert.ok(reportPass.includes('Status:** PASS'))
+    assert.ok(reportPass.includes('2.500×'))
   })
 })
