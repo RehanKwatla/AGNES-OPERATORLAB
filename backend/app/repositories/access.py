@@ -71,6 +71,14 @@ def latest_source(db: Session, experiment_id: UUID, role: str) -> SourceArtifact
     )
 
 
+def current_suggestion(db: Session, experiment_id: UUID, baseline: SourceArtifact) -> SourceArtifact | None:
+    suggestion = latest_source(db, experiment_id, "suggestion")
+    # A candidate produced before the latest baseline belongs to an older source.
+    if suggestion is None or suggestion.created_at < baseline.created_at:
+        return None
+    return suggestion
+
+
 def settings_for(db: Session, user_id: UUID) -> UserSettings | None:
     return db.scalar(select(UserSettings).where(UserSettings.user_id == user_id))
 

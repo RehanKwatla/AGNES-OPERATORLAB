@@ -11,7 +11,7 @@ from app.core.errors import AppError
 from app.core.sparse_gemm import scipy_spgemm
 from app.models import BenchmarkResult, Experiment, Run, SourceArtifact, User, VerificationResult
 from app.models.base import utcnow
-from app.repositories.access import latest_source, operator_by_id, owned_experiment, owned_project, owned_run
+from app.repositories.access import current_suggestion, latest_source, operator_by_id, owned_experiment, owned_project, owned_run
 from app.repositories.activity import log_activity
 from app.schemas.run import (
     BenchmarkResponse,
@@ -58,7 +58,7 @@ def create_run(db: Session, user: User, experiment_id: UUID) -> RunResponse:
     )
     if active is not None:
         raise AppError(409, "run_in_progress", "A run is already queued or running for this experiment.")
-    suggestion = latest_source(db, experiment.id, "suggestion")
+    suggestion = current_suggestion(db, experiment.id, source)
     review = None if suggestion is None or not suggestion.model_metadata else suggestion.model_metadata.get("review")
     if isinstance(review, dict) and review.get("decision") == "rejected":
         raise AppError(
@@ -348,7 +348,8 @@ def fail_run(db: Session, run: Run, experiment: Experiment, code: str, message: 
 def persist_report(db: Session, run: Run, experiment: Experiment, report, candidate_source: str, candidate_origin: str, candidate_metadata: dict | None) -> None:
     from app.engine.benchmarking.statistics import runtime_improvement_percent
 
-    existing = latest_source(db, experiment.id, "suggestion")
+    baseline = db.get(SourceArtifact, run.baseline_source_id) if run.baseline_source_id else None
+    existing = current_suggestion(db, experiment.id, baseline) if baseline else None
     if existing is not None and existing.content == candidate_source:
         run.candidate_source_id = existing.id
     else:
@@ -473,7 +474,7 @@ def run_scaling_sweep(
     baseline = latest_source(db, experiment.id, "baseline")
     if baseline is None:
         raise AppError(422, "source_required", "This experiment has no baseline source.")
-    candidate = latest_source(db, experiment.id, "suggestion") or baseline
+    candidate = current_suggestion(db, experiment.id, baseline) or baseline
 
     clean_sizes = sorted({int(s) for s in sizes})
     if any(s < 1 or s > 512 for s in clean_sizes):

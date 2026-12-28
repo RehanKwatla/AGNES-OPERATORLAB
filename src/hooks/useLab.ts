@@ -1,3 +1,4 @@
+import { currentSuggestion } from '../source-selection'
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, type ActivityItem, type Analysis, type CompareRunsResponse, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type RunSummary, type ScalingSweepResponse, type Settings, type UsageSummary } from '../api/client'
 
@@ -180,7 +181,7 @@ export function useLab(notify: (message: string) => void) {
       ])
       setExperiment(restored)
       setExperimentRuns(runsPage.items)
-      const suggestionSource = [...restored.sources].reverse().find(source => source.role === 'suggestion')
+      const suggestionSource = currentSuggestion(restored.sources)
       setSuggestion(suggestionSource ? { source_id: suggestionSource.id, content: suggestionSource.content } : null)
       setAnalysis(analysisFromExperiment(restored))
       const previous = historyPage.items.find(item => item.experiment_id === experimentId && item.run_id)
@@ -276,7 +277,7 @@ export function useLab(notify: (message: string) => void) {
       sessionStorage.setItem(EXPERIMENT_KEY, experimentId)
       const restored = await api.experiment(token, experimentId)
       setExperiment(restored)
-      const suggestionSource = [...restored.sources].reverse().find(source => source.role === 'suggestion')
+      const suggestionSource = currentSuggestion(restored.sources)
       setSuggestion(suggestionSource ? { source_id: suggestionSource.id, content: suggestionSource.content } : null)
       setAnalysis(analysisFromExperiment(restored))
       const previous = history.find(item => item.experiment_id === experimentId && item.run_id)
@@ -461,6 +462,10 @@ export function useLab(notify: (message: string) => void) {
       }
       const updated = await api.updateBaselineSource(token, experiment.id, filename, content, origin)
       setExperiment(updated)
+      setAnalysis(null)
+      setSuggestion(null)
+      setReviewState({ source_id: '', decision: 'awaiting', reviewer: null })
+      setRun(null)
       notify('Baseline source updated')
     }),
     saveCandidate: (content: string) => guard(async () => {
@@ -472,6 +477,10 @@ export function useLab(notify: (message: string) => void) {
       }
       const updated = await api.saveCandidate(token, experiment.id, content)
       setExperiment(updated)
+      const saved = currentSuggestion(updated.sources)
+      setSuggestion(saved ? { source_id: saved.id, content: saved.content } : null)
+      setReviewState({ source_id: saved?.id ?? '', decision: 'awaiting', reviewer: null })
+      setRun(null)
       notify('Candidate saved. It is not verified until you run it.')
     }),
     analyze: () => guard(async () => {
