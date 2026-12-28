@@ -196,6 +196,9 @@ def test_unsupported_n_http_400_falls_back_to_five_requests(monkeypatch):
     assert multi.fallback_used is True
     assert call_count == 6  # 1 rejected probe + 5 single requests
     assert sum(len(r.choices) for r in multi.records) == 5
+    assert len(multi.telemetry_records) == 6
+    assert multi.telemetry_records[0].error_code == "agnes_unsupported_n"
+    assert multi.telemetry_records[0].response_id is None
 
 
 @pytest.mark.parametrize("operator", sorted(generation_supported_operators()))

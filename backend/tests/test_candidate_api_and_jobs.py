@@ -96,6 +96,8 @@ def test_candidate_batch_flow_and_duplicate_guard(database, monkeypatch):
     batch_data = gen.json()
     assert batch_data["status"] == "queued"
     assert batch_data["rq_job_id"] == "rq-job-1"
+    assert batch_data["token_usage"]["usage_status"] == "pending"
+    assert batch_data["token_usage"]["input_tokens"] is None
     assert len(enqueued) == 1
 
     # Duplicate active batch must be rejected with 409
@@ -251,6 +253,47 @@ def test_e2e_sparse_gemm_batch_persistence_sandbox_verification_and_ranking(data
     assert body["unique_candidates"] == 3
     assert body["has_valid_winner"] is True
     assert body["winner_candidate_id"] is not None
+    usage = body["token_usage"]
+    assert usage["usage_status"] == "reported"
+    assert usage["input_tokens"] == 40
+    assert usage["output_tokens"] == 120
+    assert usage["total_tokens"] is None  # provider did not return total_tokens
+    assert usage["request_count"] == 1
+    assert usage["requests"][0]["response_id"] == "resp-e2e"
+    assert set(usage["requests"][0]["candidate_ids"]) == {c["candidate_id"] for c in body["candidates"]}
+    assert len(usage["candidate_usage"]) == 5
+    assert all(item["usage_status"] == "shared_request" for item in usage["candidate_usage"])
+    assert all(item["aggregation_scope"] == "shared_provider_request" for item in usage["candidate_usage"])
+    assert all(item["input_tokens"] is None and item["output_tokens"] is None for item in usage["candidate_usage"])
+    assert all(candidate["prompt_tokens"] is None for candidate in body["candidates"])
+
+    # A repeated delivery for the same logical provider request cannot create a
+    # second usage event for the batch/request key.
+    from sqlalchemy.exc import IntegrityError
+    from app.database import SessionLocal
+    from app.models import ProviderRequestUsage
+
+    usage_db = SessionLocal()
+    try:
+        usage_db.add(ProviderRequestUsage(
+            batch_id=batch_id,
+            request_index=usage["requests"][0]["request_index"],
+            provider_name=usage["requests"][0]["provider_name"],
+            model_name=usage["requests"][0]["model_name"],
+            response_id="duplicate-event",
+            candidate_ids=usage["requests"][0]["candidate_ids"],
+            request_status="succeeded",
+            usage_status="reported",
+            input_tokens=40,
+            output_tokens=120,
+        ))
+        try:
+            usage_db.commit()
+            raise AssertionError("duplicate provider usage event unexpectedly committed")
+        except IntegrityError:
+            usage_db.rollback()
+    finally:
+        usage_db.close()
 
     cands = body["candidates"]
     assert len(cands) == 5

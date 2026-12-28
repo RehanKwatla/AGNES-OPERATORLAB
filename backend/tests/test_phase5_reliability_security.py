@@ -102,6 +102,10 @@ def test_provider_retries_429_and_500_without_duplicating_candidates(monkeypatch
     assert res.batch.generated_candidates == 5
     assert res.batch.unique_candidates == 5
     assert len(res.batch.candidates) == 5
+    assert len(res.provider_usage) == 1
+    assert res.provider_usage[0].request_status == "succeeded"
+    assert res.provider_usage[0].retry_count == 2
+    assert res.provider_usage[0].usage_status == "partial"  # provider did not report usage; retry costs are unknown
 
 
 @pytest.mark.parametrize(
@@ -126,6 +130,7 @@ def test_provider_error_codes_and_retry_counts(monkeypatch, status_code, expecte
     with pytest.raises(AppError) as exc_info:
         generate_completions([{"role": "user", "content": "hi"}], n=5, transport=httpx.MockTransport(handler))
     assert exc_info.value.code == expected_code
+    assert exc_info.value.details["retry_count"] == expected_attempts - 1
     assert attempts == expected_attempts
 
 

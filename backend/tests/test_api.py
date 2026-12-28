@@ -86,6 +86,12 @@ def test_experiment_and_real_run(database):
     assert body["verification"]["status"] == "pass"
     assert body["verification"]["max_abs_error"] <= 1e-6
     assert body["benchmark"]["measurement_status"] == "MEASUREMENT_VERIFIED"
+    baseline_metadata = body["benchmark"]["baseline_metadata"]
+    assert baseline_metadata["validity_status"] == "valid"
+    assert baseline_metadata["selection_reason"] == "baseline source pinned to run when it was queued"
+    assert baseline_metadata["sample_count"] == len(body["benchmark"]["baseline_sample_seconds"])
+    assert body["benchmark"]["reliability"]["status"] == "insufficient_data"
+    assert body["benchmark"]["reliability"]["raw_samples_retained"] is True
     assert body["benchmark"]["speedup"] == body["benchmark"]["baseline_median_seconds"] / body["benchmark"]["candidate_median_seconds"]
     for key in (
         "baseline_sample_seconds", "candidate_sample_seconds", "baseline_median_seconds",
@@ -94,6 +100,11 @@ def test_experiment_and_real_run(database):
     ):
         assert body["benchmark"][key] is not None
     assert body["run"]["execution_environment"]["user_source_executed"] is True
+
+    comparable_run = api.post("/api/v1/runs", headers=headers, json={"experiment_id": experiment_id})
+    assert comparable_run.status_code == 201, comparable_run.text
+    comparable_results = api.get(f"/api/v1/runs/{comparable_run.json()['id']}/results", headers=headers).json()
+    assert comparable_results["benchmark"]["baseline_metadata"]["previous_run_comparability"] == "comparable"
 
     # Remove measurement provenance as if the stored record were incomplete.
     # The API must withhold all performance fields without failing schema serialization.

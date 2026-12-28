@@ -126,6 +126,36 @@ export function NucleusBatchPanel({ lab }: { lab: Lab }) {
             <span className="review-tag">{batch.status.toUpperCase()}</span>
           </div>
 
+          <section aria-label="Provider token usage" style={{ marginTop: 10, padding: '10px 12px', border: '1px solid #e5e7eb', borderRadius: 8, background: '#fff' }}>
+            <div className="section-kicker">PROVIDER USAGE · {batch.token_usage.usage_status.toUpperCase()}</div>
+            {batch.token_usage.usage_status === 'reported' || batch.token_usage.usage_status === 'partial' ? (
+              <p style={{ margin: '6px 0' }}>
+                Batch totals: input {batch.token_usage.input_tokens ?? 'unavailable'} · output {batch.token_usage.output_tokens ?? 'unavailable'} · total {batch.token_usage.total_tokens ?? 'unavailable'} tokens
+              </p>
+            ) : (
+              <p style={{ margin: '6px 0' }}>
+                {batch.token_usage.usage_status === 'pending' ? 'Provider usage is pending.' : 'Provider usage is unavailable; no token counts were inferred.'}
+              </p>
+            )}
+            <div className="small-label">
+              {batch.token_usage.request_count} request(s) · {batch.token_usage.failed_request_count} failed · {batch.token_usage.missing_usage_requests} missing usage
+            </div>
+            {batch.token_usage.requests.length > 0 && (
+              <div style={{ marginTop: 8, display: 'grid', gap: 4 }}>
+                {batch.token_usage.requests.map(request => (
+                  <div className="small-label" key={request.request_index}>
+                    Request {request.request_index + 1} · {request.provider_name} / {request.model_name} · {request.request_status} · usage {request.usage_status} · {request.input_tokens ?? '—'} in / {request.output_tokens ?? '—'} out
+                  </div>
+                ))}
+              </div>
+            )}
+            {batch.token_usage.candidate_usage.some(item => item.usage_status === 'shared_request') && (
+              <p className="small-label" style={{ marginBottom: 0, marginTop: 8 }}>
+                Some candidates share request-level usage. Those tokens are not allocated per candidate.
+              </p>
+            )}
+          </section>
+
           {batch.candidates.length > 0 && (
             <div style={{ marginTop: 12, display: 'grid', gap: 8 }}>
               {batch.candidates.map((cand, idx) => {

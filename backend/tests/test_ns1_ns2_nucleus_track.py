@@ -141,5 +141,10 @@ def test_single_response_five_choices_does_not_double_count_tokens(monkeypatch):
     req = CandidateGenerationRequest(source_code=DEFAULT_CANDIDATES["dot-product"], function_name="dot_product", max_tokens=1024)
     res = generate_candidates(req, operator="dot-product", rows=64, transport=httpx.MockTransport(handler))
     prompt_sum = sum(c.prompt_tokens or 0 for c in res.batch.candidates)
-    assert prompt_sum == 100  # recorded once on choice[0], never double-counted
+    assert prompt_sum == 0  # provider request totals are not attributed to an arbitrary choice
+    assert len(res.provider_usage) == 1
+    assert res.provider_usage[0].input_tokens == 100
+    assert res.provider_usage[0].output_tokens == 500
+    assert res.provider_usage[0].candidate_ids == [candidate.candidate_id for candidate in res.batch.candidates]
+    assert res.provider_usage[0].usage_status == "reported"
     assert res.batch.generated_candidates == 5

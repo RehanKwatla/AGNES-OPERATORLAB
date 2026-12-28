@@ -1,5 +1,6 @@
 import hashlib
 import io
+import os
 import platform
 import uuid
 from pathlib import Path
@@ -38,6 +39,54 @@ def _environment() -> dict:
             blas = str(build)
     except Exception:
         blas = "unknown"
+    load_average = None
+    load_average_status = "unavailable"
+    try:
+        load_average = [float(value) for value in os.getloadavg()]
+        load_average_status = "observed"
+    except (AttributeError, OSError):
+        pass
+
+    effective_cpu_count = os.cpu_count()
+    try:
+        effective_cpu_count = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        pass
+
+    memory_available_bytes = None
+    memory_total_bytes = None
+    memory_status = "unavailable"
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+            if line.startswith("MemAvailable:"):
+                memory_available_bytes = int(line.split()[1]) * 1024
+            elif line.startswith("MemTotal:"):
+                memory_total_bytes = int(line.split()[1]) * 1024
+        if memory_available_bytes is not None:
+            memory_status = "observed_from_proc_meminfo"
+    except (OSError, ValueError, IndexError):
+        pass
+
+    host_runnable_processes = None
+    host_process_count = None
+    try:
+        process_field = Path("/proc/loadavg").read_text(encoding="ascii").split()[3]
+        runnable, total_processes = process_field.split("/", 1)
+        host_runnable_processes = int(runnable)
+        host_process_count = int(total_processes)
+    except (OSError, ValueError, IndexError):
+        pass
+
+    cpu_frequency_mhz = None
+    cpu_frequency_status = "unavailable"
+    try:
+        khz = int(Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq").read_text(encoding="ascii").strip())
+        if khz > 0:
+            cpu_frequency_mhz = khz / 1000.0
+            cpu_frequency_status = "observed_from_scaling_cur_freq"
+    except (OSError, ValueError):
+        pass
+
     return {
         "python": platform.python_version(),
         "os": platform.platform(),
@@ -51,6 +100,19 @@ def _environment() -> dict:
         "sandbox": "not-executed",
         "sandbox_capability": sandbox_backend(),
         "candidate_code_imported_in_api_process": False,
+        "host_load_average_1m": None if load_average is None else load_average[0],
+        "host_load_average_5m": None if load_average is None else load_average[1],
+        "host_load_average_15m": None if load_average is None else load_average[2],
+        "host_load_average_status": load_average_status,
+        "host_cpu_count": os.cpu_count(),
+        "effective_cpu_count": effective_cpu_count,
+        "memory_available_bytes": memory_available_bytes,
+        "memory_total_bytes": memory_total_bytes,
+        "memory_observation_status": memory_status,
+        "host_runnable_processes": host_runnable_processes,
+        "host_process_count": host_process_count,
+        "cpu_frequency_mhz": cpu_frequency_mhz,
+        "cpu_frequency_status": cpu_frequency_status,
     }
 
 
