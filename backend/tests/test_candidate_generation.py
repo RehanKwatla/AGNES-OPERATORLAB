@@ -121,6 +121,83 @@ def test_provider_usage_missing_is_explicit_and_not_zero(monkeypatch):
     assert all(candidate.prompt_tokens is None and candidate.completion_tokens is None for candidate in result.batch.candidates)
 
 
+@pytest.mark.parametrize("failure_stage", ["candidate_persistence", "candidate_evaluation"])
+def test_provider_usage_is_durable_before_later_pipeline_failure(monkeypatch, failure_stage):
+    from types import SimpleNamespace
+
+    from app.models import ProviderRequestUsage
+    from app.services.candidates import run_candidate_batch_pipeline
+
+    candidate_id = uuid4()
+    candidate = SimpleNamespace(
+        candidate_id=str(candidate_id), source_code=BASELINE, content_sha256="a" * 64,
+        normalized_sha256="b" * 64, is_duplicate=False, duplicate_of_candidate_id=None,
+        generation_status="succeeded", validation_status="valid", validation_error=None,
+        model="mock-model", response_id="response-1", prompt_tokens=None,
+        completion_tokens=None, temperature=0.7, top_p=0.9, max_tokens=4096,
+        strategy_note=None, error_code=None, error_message=None,
+    )
+    gen_batch = SimpleNamespace(
+        candidates=[candidate], generated_candidates=1, unique_candidates=1,
+        failed_candidates=0, fallback_used=False, fallback_reason=None,
+        generation_status="succeeded",
+    )
+    usage = SimpleNamespace(
+        request_index=0, provider_name="provider.test", model_name="mock-model",
+        response_id="response-1", candidate_ids=[str(candidate_id)],
+        request_status="succeeded", usage_status="reported", input_tokens=12,
+        output_tokens=8, total_tokens=20, cached_tokens=None, retry_count=0, error_code=None,
+    )
+    monkeypatch.setattr(
+        "app.services.candidates.generate_candidates",
+        lambda *args, **kwargs: SimpleNamespace(batch=gen_batch, provider_usage=[usage]),
+    )
+    monkeypatch.setattr("app.services.candidates.latest_source", lambda *args: None)
+
+    class Session:
+        def __init__(self):
+            self.pending = []
+            self.committed = []
+
+        def get(self, model, _id):
+            return SimpleNamespace(
+                id=_id, rows=8, cols=8, inner_dim=8, density=0.25, dtype="float64", seed=1, atol=1e-6,
+            )
+
+        def add(self, item):
+            self.pending.append(item)
+
+        def commit(self):
+            self.committed.extend(self.pending)
+            self.pending.clear()
+
+        def flush(self):
+            if failure_stage == "candidate_persistence":
+                raise RuntimeError("simulated candidate artifact persistence failure")
+
+    db = Session()
+    batch = SimpleNamespace(
+        id=uuid4(), experiment_id=uuid4(), sampling_configuration={"source_code": BASELINE},
+        function_name="sparse_gemm", operator_code="sparse-gemm", instructions="",
+        status="queued",
+    )
+    if failure_stage == "candidate_evaluation":
+        monkeypatch.setattr(
+            "app.engine.runner.run_operator",
+            lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("simulated evaluator failure")),
+        )
+
+    with pytest.raises(RuntimeError):
+        run_candidate_batch_pipeline(db, batch)
+
+    durable_usage = [item for item in db.committed if isinstance(item, ProviderRequestUsage)]
+    assert len(durable_usage) == 1
+    assert durable_usage[0].batch_id == batch.id
+    assert durable_usage[0].response_id == "response-1"
+    assert durable_usage[0].input_tokens == 12
+    assert durable_usage[0].candidate_ids == [str(candidate_id)]
+
+
 def test_correctness_first_ranking_rejects_faster_incorrect_and_unverified():
     batch_id = uuid4()
     trusted_cases = [{

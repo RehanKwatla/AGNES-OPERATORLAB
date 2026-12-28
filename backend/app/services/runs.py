@@ -338,8 +338,8 @@ def _benchmark_metadata(db: Session, run: Run, baseline: SourceArtifact | None, 
         "previous_run_comparability": comparability,
         "previous_run_id": previous_id,
     }
-    baseline_samples = [] if headline is None or headline.baseline is None else list(headline.baseline.samples)
-    candidate_samples = [] if headline is None or headline.candidate is None else list(headline.candidate.samples)
+    baseline_samples = None if headline is None or headline.baseline is None else list(headline.baseline.samples)
+    candidate_samples = None if headline is None or headline.candidate is None else list(headline.candidate.samples)
     reliability = classify_reliability(
         baseline_samples,
         candidate_samples,

@@ -871,6 +871,7 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
         <div className="change-stat"><span className="unchanged-box">~</span><span>Candidate version: {lab.suggestion?.source_id.slice(0, 12) ?? 'none'}</span></div>
       </section>
     </div>
+    <NucleusBatchPanel lab={lab} />
   </div>
 }
 
@@ -910,6 +911,45 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
       {lab.run?.run.error_message && <p role="alert">{lab.run.run.error_message}</p>}
       {lab.error && <p role="alert">{lab.error}</p>}
     </section>
+
+    {lab.run?.benchmark && (
+      <section className="panel" style={{ marginTop: 14 }} aria-label="Benchmark observability">
+        <div className="section-kicker">BASELINE &amp; ENVIRONMENT OBSERVABILITY</div>
+        {lab.run.benchmark.baseline_metadata ? (
+          <>
+            <h2 style={{ marginTop: 6 }}>Baseline {lab.run.benchmark.baseline_metadata.source_id?.slice(0, 12) ?? 'identity unavailable'}</h2>
+            <p>
+              Validity: <b>{lab.run.benchmark.baseline_metadata.validity_status}</b> · selection: {lab.run.benchmark.baseline_metadata.selection_reason || 'unknown'}
+            </p>
+            <p>
+              Comparability: <b>{lab.run.benchmark.baseline_metadata.previous_run_comparability}</b>
+              {lab.run.benchmark.baseline_metadata.previous_run_id ? ` · previous run ${lab.run.benchmark.baseline_metadata.previous_run_id.slice(0, 12)}` : ''}
+              {' · '}expiry: {lab.run.benchmark.baseline_metadata.expiry_status}
+            </p>
+            <p className="small-label">
+              Source hash: {lab.run.benchmark.baseline_metadata.source_sha256 ?? 'unavailable'} · workload fingerprint: {lab.run.benchmark.baseline_metadata.workload_fingerprint || 'unavailable'}
+            </p>
+          </>
+        ) : <p>Baseline metadata unavailable for this run.</p>}
+        {lab.run.benchmark.reliability ? (
+          <>
+            <h3>Reliability: {lab.run.benchmark.reliability.status}</h3>
+            <p>
+              Samples baseline/candidate: {lab.run.benchmark.reliability.raw_sample_counts.baseline ?? 'missing'} / {lab.run.benchmark.reliability.raw_sample_counts.candidate ?? 'missing'} · raw retention: {String(lab.run.benchmark.reliability.raw_samples_retained)} · validity: {lab.run.benchmark.reliability.sample_validity_status}
+            </p>
+            <p>
+              Dispersion CV baseline/candidate: {lab.run.benchmark.reliability.baseline_coefficient_of_variation?.toFixed(4) ?? 'unavailable'} / {lab.run.benchmark.reliability.candidate_coefficient_of_variation?.toFixed(4) ?? 'unavailable'} · outliers: {lab.run.benchmark.reliability.baseline_outlier_count ?? 'unknown'} / {lab.run.benchmark.reliability.candidate_outlier_count ?? 'unknown'}
+            </p>
+            <p className="small-label">Signals: {lab.run.benchmark.reliability.observed_signals.length ? lab.run.benchmark.reliability.observed_signals.join(', ') : 'none reported'}</p>
+          </>
+        ) : <p>Reliability observations unavailable for this run.</p>}
+        {(() => {
+          const env = lab.run?.run.execution_environment
+          const keys = ['host_load_average_1m', 'effective_cpu_count', 'memory_available_bytes', 'memory_total_bytes', 'process_count', 'runnable_process_count', 'cpu_frequency_mhz']
+          return <div className="small-label">Environment observations: {keys.map(key => `${key}=${typeof env?.[key] === 'number' ? env[key] : 'unavailable'}`).join(' · ')}</div>
+        })()}
+      </section>
+    )}
 
     {lab.experimentRuns.length > 0 && (
       <section className="panel" style={{ marginTop: 14 }}>

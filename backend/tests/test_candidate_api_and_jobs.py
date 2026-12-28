@@ -267,6 +267,34 @@ def test_e2e_sparse_gemm_batch_persistence_sandbox_verification_and_ranking(data
     assert all(item["input_tokens"] is None and item["output_tokens"] is None for item in usage["candidate_usage"])
     assert all(candidate["prompt_tokens"] is None for candidate in body["candidates"])
 
+    # A repeated delivery for the same logical provider request cannot create a
+    # second usage event for the batch/request key.
+    from sqlalchemy.exc import IntegrityError
+    from app.database import SessionLocal
+    from app.models import ProviderRequestUsage
+
+    usage_db = SessionLocal()
+    try:
+        usage_db.add(ProviderRequestUsage(
+            batch_id=batch_id,
+            request_index=usage["requests"][0]["request_index"],
+            provider_name=usage["requests"][0]["provider_name"],
+            model_name=usage["requests"][0]["model_name"],
+            response_id="duplicate-event",
+            candidate_ids=usage["requests"][0]["candidate_ids"],
+            request_status="succeeded",
+            usage_status="reported",
+            input_tokens=40,
+            output_tokens=120,
+        ))
+        try:
+            usage_db.commit()
+            raise AssertionError("duplicate provider usage event unexpectedly committed")
+        except IntegrityError:
+            usage_db.rollback()
+    finally:
+        usage_db.close()
+
     cands = body["candidates"]
     assert len(cands) == 5
     passing = [c for c in cands if c["evaluation"] and c["evaluation"]["verification_status"] == "pass"]

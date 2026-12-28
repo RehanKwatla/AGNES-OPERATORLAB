@@ -48,3 +48,54 @@ The first disposable migration attempt failed because the initial Alembic revisi
 ## Evidence limits
 
 All provider responses are mocked. No live provider or production system was contacted. G16/G17/G19 canonical register entries are absent, and Trae independent review has not yet occurred. See [defect register](P3-DEFECT-REGISTER.md).
+
+## Remediation Mission 2 — fresh evidence
+
+The following commands were run after the G17/G19 and observability UI edits. They supersede earlier baseline counts for the edited files.
+
+### Backend focused and full suite
+
+Local focused G17/G19 test set from `backend/` (Windows Python 3.14):
+
+```powershell
+python -m pytest -p no:cacheprovider -o addopts='' -q tests/test_p3_reliability.py tests/test_candidate_generation.py
+```
+
+Result: **30 passed, 0 failed, 14 dependency deprecation warnings, 2.88s**. This covers stable and insufficient sample sets, high variance, isolated 80% spike, repeated outliers, absent/empty/partial raw arrays, NaN/+Inf/-Inf/mixed samples, strict summary validation, and simulated provider-usage survival through candidate-artifact/evaluation failures.
+
+Complete backend suite (Docker image Python 3.12; fresh disposable PostgreSQL 16 + Redis 7; sandbox env required/combined/production):
+
+```powershell
+docker run --rm --network container:agnes-p3-remed-db --mount "type=bind,source=$PWD,target=/app" --workdir /app -e PYTHONPATH=/app -e SANDBOX_OS_ISOLATION=required -e SANDBOX_SERVICE_ROLE=combined -e ENVIRONMENT=production -e PYTHONDONTWRITEBYTECODE=1 --entrypoint python agnes-p3-mission2:work -m pytest -p no:cacheprovider -o addopts='' -q
+```
+
+Result: **314 passed, 0 failed in 260.64s**. The full suite includes API and batch response serialization, database duplicate usage guard, provider failure/retry accounting, P2 T-6 trusted measurement, correctness-first ranking and all other backend regressions. No live provider was used.
+
+### Migration roundtrip
+
+On the disposable PostgreSQL database `operatorlab`, using Python 3.12 image and env `DATABASE_URL=postgresql+psycopg://operatorlab:operatorlab@localhost:5432/operatorlab` plus a test-only JWT setting:
+
+```powershell
+docker run --rm --network container:agnes-p3-remed-db --mount "type=bind,source=$PWD,target=/app" --workdir /app -e PYTHONPATH=/app -e DATABASE_URL=postgresql+psycopg://operatorlab:operatorlab@localhost:5432/operatorlab -e JWT_SECRET=local-test-secret-32-characters-min -e PYTHONDONTWRITEBYTECODE=1 --entrypoint python agnes-p3-mission2:work -m alembic upgrade head
+docker run --rm --network container:agnes-p3-remed-db --mount "type=bind,source=$PWD,target=/app" --workdir /app -e PYTHONPATH=/app -e DATABASE_URL=postgresql+psycopg://operatorlab:operatorlab@localhost:5432/operatorlab -e JWT_SECRET=local-test-secret-32-characters-min -e PYTHONDONTWRITEBYTECODE=1 --entrypoint python agnes-p3-mission2:work -m alembic downgrade 0003_onboarding_tour
+docker run --rm --network container:agnes-p3-remed-db --mount "type=bind,source=$PWD,target=/app" --workdir /app -e PYTHONPATH=/app -e DATABASE_URL=postgresql+psycopg://operatorlab:operatorlab@localhost:5432/operatorlab -e JWT_SECRET=local-test-secret-32-characters-min -e PYTHONDONTWRITEBYTECODE=1 --entrypoint python agnes-p3-mission2:work -m alembic upgrade head
+```
+
+All three commands exited 0. The run went from `0003_onboarding_tour` to `0004_p3_telemetry` and back, then forward again. Mission 2 adds no migration.
+
+### Frontend
+
+```powershell
+npm run typecheck
+npm run build
+node --experimental-strip-types --test measurement-trust.test.ts nucleus.test.ts p1-remediation.test.ts
+```
+
+Typecheck exit 0; Vite production build exit 0 (1,587 modules; 2.68s); **28 tests passed, 0 failed** (542.7248ms). `npm test -- --run` was attempted and returned `Missing script: "test"`; this branch has no npm test script or Vitest dependency, so the checked-in Node test files were executed directly.
+
+## Mission 2 limits
+
+- G16/G17/G19 canonical definitions remain missing, so acceptance against official criteria is blocked.
+- The run-side observability and batch token UI are implemented in the Codex worktree. `src/live-panels.tsx` is also edited by Antigravity’s separate G15 worktree; reconciliation must retain one `NucleusBatchPanel` mount and both owners’ behavior.
+- Mock provider tests do not establish live-provider accounting or billing correctness.
+- This evidence is local to the isolated P3 worktree and does not imply production readiness.

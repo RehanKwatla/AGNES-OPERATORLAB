@@ -403,6 +403,30 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
     batch.status = "verifying"
     db.commit()
 
+    # Usage belongs to the provider request/batch, not to successful candidate
+    # evaluation. Persist it before candidate artifacts or sandbox execution so
+    # a later non-provider failure cannot erase known provider consumption.
+    for usage in gen_result.provider_usage:
+        db.add(
+            ProviderRequestUsage(
+                batch_id=batch.id,
+                request_index=usage.request_index,
+                provider_name=usage.provider_name,
+                model_name=usage.model_name,
+                response_id=usage.response_id,
+                candidate_ids=usage.candidate_ids,
+                request_status=usage.request_status,
+                usage_status=usage.usage_status,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                total_tokens=usage.total_tokens,
+                cached_tokens=usage.cached_tokens,
+                retry_count=usage.retry_count,
+                error_code=usage.error_code,
+            )
+        )
+    db.commit()
+
     artifacts: list[CandidateArtifact] = []
     for cand in gen_batch.candidates:
         artifact = CandidateArtifact(
@@ -431,26 +455,6 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
         db.add(artifact)
         artifacts.append(artifact)
     db.flush()
-
-    for usage in gen_result.provider_usage:
-        db.add(
-            ProviderRequestUsage(
-                batch_id=batch.id,
-                request_index=usage.request_index,
-                provider_name=usage.provider_name,
-                model_name=usage.model_name,
-                response_id=usage.response_id,
-                candidate_ids=usage.candidate_ids,
-                request_status=usage.request_status,
-                usage_status=usage.usage_status,
-                input_tokens=usage.input_tokens,
-                output_tokens=usage.output_tokens,
-                total_tokens=usage.total_tokens,
-                cached_tokens=usage.cached_tokens,
-                retry_count=usage.retry_count,
-                error_code=usage.error_code,
-            )
-        )
 
     baseline_source = baseline.content if baseline is not None else source_code
     warmup = int(os.environ.get("OPERATORLAB_WARMUP", "1"))

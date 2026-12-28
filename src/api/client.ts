@@ -112,17 +112,26 @@ export type RunResults = {
     } | null
     reliability: {
       status: 'stable' | 'noisy' | 'insufficient_data'
-      sample_counts: { baseline: number; candidate: number }
+      sample_counts: { baseline: number | null; candidate: number | null }
+      raw_sample_counts: { baseline: number | null; candidate: number | null }
+      finite_sample_counts: { baseline: number | null; candidate: number | null }
+      invalid_sample_counts: { baseline: number | null; candidate: number | null }
+      raw_samples_status: 'populated' | 'partial' | 'empty' | 'missing'
+      sample_validity_status: 'valid' | 'invalid' | 'empty' | 'missing'
       minimum_samples_required: number
       baseline_coefficient_of_variation: number | null
       candidate_coefficient_of_variation: number | null
       coefficient_of_variation_threshold: number
+      outlier_method: 'modified_z_score_mad'
+      outlier_threshold: number
+      baseline_outlier_count: number | null
+      candidate_outlier_count: number | null
       high_load_per_cpu_threshold: number
       host_load_per_effective_cpu: number | null
       host_available_memory_ratio: number | null
       observed_signals: string[]
       comparison_status: string
-      raw_samples_retained: true
+      raw_samples_retained: boolean
     } | null
   } | null
 }
