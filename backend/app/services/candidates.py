@@ -127,7 +127,12 @@ def _evaluation_is_trusted(ev: CandidateEvaluation | None) -> bool:
 def _eval_to_response(ev: CandidateEvaluation | None) -> CandidateEvaluationResponse | None:
     if ev is None:
         return None
-    verified = _evaluation_is_trusted(ev)
+    measurement_trusted = has_trusted_case_measurements(ev.cases)
+    eligible = (
+        ev.execution_status == "succeeded"
+        and ev.verification_status == "pass"
+        and measurement_trusted
+    )
     return CandidateEvaluationResponse(
         execution_status=ev.execution_status,
         verification_status=ev.verification_status,
@@ -137,19 +142,19 @@ def _eval_to_response(ev: CandidateEvaluation | None) -> CandidateEvaluationResp
         max_abs_error=ev.max_abs_error,
         max_rel_error=ev.max_rel_error,
         mean_abs_error=ev.mean_abs_error,
-        baseline_median_seconds=ev.baseline_median_seconds if verified else None,
-        candidate_median_seconds=ev.candidate_median_seconds if verified else None,
-        baseline_min_seconds=ev.baseline_min_seconds if verified else None,
-        candidate_min_seconds=ev.candidate_min_seconds if verified else None,
-        baseline_sample_seconds=ev.baseline_sample_seconds if verified else None,
-        candidate_sample_seconds=ev.candidate_sample_seconds if verified else None,
-        baseline_peak_tracemalloc_bytes=ev.baseline_peak_tracemalloc_bytes if verified else None,
-        candidate_peak_tracemalloc_bytes=ev.candidate_peak_tracemalloc_bytes if verified else None,
-        speedup=ev.speedup if verified else None,
-        runtime_improvement_percent=ev.runtime_improvement_percent if verified else None,
-        rank=ev.rank if verified else None,
+        baseline_median_seconds=ev.baseline_median_seconds if eligible else None,
+        candidate_median_seconds=ev.candidate_median_seconds if eligible else None,
+        baseline_min_seconds=ev.baseline_min_seconds if eligible else None,
+        candidate_min_seconds=ev.candidate_min_seconds if eligible else None,
+        baseline_sample_seconds=ev.baseline_sample_seconds if eligible else None,
+        candidate_sample_seconds=ev.candidate_sample_seconds if eligible else None,
+        baseline_peak_tracemalloc_bytes=ev.baseline_peak_tracemalloc_bytes if eligible else None,
+        candidate_peak_tracemalloc_bytes=ev.candidate_peak_tracemalloc_bytes if eligible else None,
+        speedup=ev.speedup if eligible else None,
+        runtime_improvement_percent=ev.runtime_improvement_percent if eligible else None,
+        rank=ev.rank if eligible else None,
         execution_environment=ev.execution_environment,
-        measurement_status=measurement_status(ev.cases, trusted=verified),
+        measurement_status=measurement_status(ev.cases, trusted=measurement_trusted),
     )
 
 

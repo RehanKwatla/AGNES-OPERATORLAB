@@ -111,6 +111,7 @@ def test_correctness_first_ranking_rejects_faster_incorrect_and_unverified():
         max_abs_error=0.5,
         candidate_median_seconds=0.0001,
         speedup=50.0,
+        cases=trusted_cases,
     )
     c_timeout = CandidateEvaluation(
         candidate_id=uuid4(),
@@ -178,6 +179,19 @@ def test_candidate_response_exposes_only_canonical_measurement_status():
     assert response.measurement_status == "MEASUREMENT_VERIFIED"
     assert response.speedup == 2.0
 
+    # Measurement provenance remains valid even when numerical correctness fails.
+    incorrect = CandidateEvaluation(
+        candidate_id=uuid4(), batch_id=batch_id, execution_status="succeeded",
+        verification_status="fail", cases=trusted_cases, candidate_median_seconds=0.001,
+        baseline_median_seconds=0.02, speedup=20.0, rank=1,
+    )
+    incorrect_response = _eval_to_response(incorrect)
+    assert incorrect_response is not None
+    assert incorrect_response.measurement_status == "MEASUREMENT_VERIFIED"
+    assert incorrect_response.speedup is None
+    assert incorrect_response.candidate_median_seconds is None
+    assert incorrect_response.rank is None
+
     untrusted = CandidateEvaluation(
         candidate_id=uuid4(), batch_id=batch_id, execution_status="succeeded",
         verification_status="pass", cases=[], candidate_median_seconds=1e-9,
@@ -187,6 +201,16 @@ def test_candidate_response_exposes_only_canonical_measurement_status():
     assert rejected is not None
     assert rejected.measurement_status == "UNVERIFIED"
     assert rejected.speedup is None and rejected.rank is None
+
+    invalid_cases = [{"measurement_status": "MEASUREMENT_FAILED", "measurement_verified": False}]
+    invalid = CandidateEvaluation(
+        candidate_id=uuid4(), batch_id=batch_id, execution_status="succeeded",
+        verification_status="pass", cases=invalid_cases, speedup=100.0,
+    )
+    invalid_response = _eval_to_response(invalid)
+    assert invalid_response is not None
+    assert invalid_response.measurement_status == "MEASUREMENT_FAILED"
+    assert invalid_response.speedup is None
 
 
 def test_ranking_returns_none_when_no_candidate_passes_verification():
