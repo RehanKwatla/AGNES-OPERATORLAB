@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLab } from './hooks/useLab'
 import { LiveAnalysis, LiveBenchmark, LiveDashboard, LiveExecution, LiveHistory, LiveOptimization, LiveProjects, LiveSettings, LiveVerification, LiveWorkspace } from './live-panels'
 import {
   Activity, ArrowRight, ArrowUpRight,
-  Check, ChevronRight, Code2, CreditCard, FileCode2,
-  Gauge, Grid2X2, History, Layers3, Menu, MoreHorizontal,
-  Settings2, ShieldCheck, X, type LucideIcon
+  BookOpen, Check, ChevronRight, Code2, CreditCard, FileCode2,
+  Gauge, Grid2X2, HelpCircle, History, Layers3, Menu, MoreHorizontal,
+  RotateCcw, Settings2, ShieldCheck, X, type LucideIcon
 } from 'lucide-react'
+import { OnboardingTour } from './onboarding/OnboardingTour'
+import { useOnboardingTour } from './onboarding/useOnboardingTour'
 import { PixelField } from './PixelField'
 import { PixelEdge } from './PixelEdge'
 import { PricingSection, type PricingTier } from './Pricing'
@@ -44,15 +46,45 @@ function App() {
   const [initialPrompt,setInitialPrompt] = useState('')
   const [initialOperatorName,setInitialOperatorName] = useState('')
   const [workspaceProjectId,setWorkspaceProjectId] = useState('')
-  const showToast = (s:string) => { setToast(s); window.setTimeout(()=>setToast(''),2600) }
+  const showToast = useCallback((s:string) => { setToast(s); window.setTimeout(()=>setToast(''),2600) }, [])
   const lab = useLab(showToast)
+  const [helpOpen,setHelpOpen] = useState(false)
+  const helpRef = useRef<HTMLDivElement>(null)
   const [authOpen,setAuthOpen] = useState(false)
   const [authMode,setAuthMode] = useState<'login'|'register'>('login')
   const [authEmail,setAuthEmail] = useState('')
   const [authPassword,setAuthPassword] = useState('')
   const [authName,setAuthName] = useState('')
   const [pendingPage,setPendingPage] = useState<Page>('Dashboard')
-  const go = (p:Page) => { if (p !== 'Operator Workspace') setWorkspaceProjectId(''); setPage(p); setMobileNav(false); window.scrollTo({top:0,behavior:'smooth'}) }
+  const go = useCallback((p:Page) => { if (p !== 'Operator Workspace') setWorkspaceProjectId(''); setPage(p); setMobileNav(false); setHelpOpen(false); window.scrollTo({top:0,behavior:'smooth'}) }, [])
+  const tour = useOnboardingTour({
+    inWorkspace: page !== 'Landing',
+    token: lab.token,
+    userId: lab.userId,
+    isDemoMode: lab.isDemoMode,
+    settingsLoaded: lab.settingsLoaded,
+    serverStatus: lab.settings?.onboarding_tour_status,
+    justRegistered: lab.justRegistered,
+    onPersistStatus: lab.saveOnboardingStatus,
+    onNavigate: go,
+    notify: showToast,
+    onConsumeJustRegistered: lab.consumeJustRegistered,
+  })
+  useEffect(() => {
+    if (!helpOpen) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (helpRef.current && !helpRef.current.contains(event.target as Node)) setHelpOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setHelpOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [helpOpen])
   const openApp = (next:Page, options?:{prompt?:string,operatorName?:string}) => {
     if (options?.prompt) setInitialPrompt(options.prompt)
     if (options?.operatorName) setInitialOperatorName(options.operatorName)
@@ -81,7 +113,7 @@ function App() {
     </aside>
     {mobileNav&&<button className="scrim" aria-label="Close navigation overlay" onClick={()=>setMobileNav(false)}/>}
     <main className="main-area">
-      <header className="topbar"><div className="top-left"><button className="icon-button menu-button" aria-label="Open navigation" onClick={()=>setMobileNav(true)}><Menu size={19}/></button><div className="breadcrumbs"><span>Atlas Research</span><ChevronRight size={13}/><b>{page}</b></div></div><div className="top-actions"><div className="system-status"><i/>{lab.token==='demo-session'?'LOCAL DEMO':lab.health==='ok'?'API READY':lab.health==='offline'?'API OFFLINE':'CHECKING API'}</div><button className="top-avatar" onClick={()=>go('Settings')} aria-label="Account settings">{initials(lab.displayName)}</button></div></header>
+      <header className="topbar"><div className="top-left"><button className="icon-button menu-button" aria-label="Open navigation" onClick={()=>setMobileNav(true)}><Menu size={19}/></button><div className="breadcrumbs"><span>Atlas Research</span><ChevronRight size={13}/><b>{page}</b></div></div><div className="top-actions"><div className="system-status"><i/>{lab.token==='demo-session'?'LOCAL DEMO':lab.health==='ok'?'API READY':lab.health==='offline'?'API OFFLINE':'CHECKING API'}</div><div className="help-menu-wrap" ref={helpRef}><button className="icon-button" type="button" aria-label="Help menu" aria-expanded={helpOpen} aria-haspopup="menu" onClick={()=>setHelpOpen(v=>!v)}><HelpCircle size={16}/></button>{helpOpen&&<div className="help-menu-dropdown" role="menu"><div className="help-menu-label">HELP</div><button className="help-menu-item" type="button" role="menuitem" onClick={()=>{setHelpOpen(false);tour.restartTour()}}><RotateCcw size={14}/>Restart product tour</button><div className="help-menu-divider"/><a className="help-menu-item" role="menuitem" href="https://github.com/RehanKwatla/AGNES-OPERATORLAB#readme" target="_blank" rel="noreferrer" onClick={()=>setHelpOpen(false)}><BookOpen size={14}/>Documentation</a></div>}</div><button className="top-avatar" onClick={()=>go('Settings')} aria-label="Account settings">{initials(lab.displayName)}</button></div></header>
       <div className="content-wrap">
         {page==='Dashboard'&&<LiveDashboard lab={lab} go={go}/>}
         {lab.error && <p role="alert" className="panel">{lab.error}</p>}
@@ -94,10 +126,20 @@ function App() {
         {page==='Benchmark Lab'&&<LiveBenchmark lab={lab} go={go}/>}
         {page==='Experiment History'&&<LiveHistory lab={lab} go={go}/>}
         {page==='Pricing'&&<PricingSection embedded onSelectPlan={(tier:PricingTier, billing)=>showToast(`${tier.name} (${billing}) selected — billing coming soon.`)}/>}
-        {page==='Settings'&&<LiveSettings lab={lab}/>}
+        {page==='Settings'&&<LiveSettings lab={lab} onRestartTour={tour.restartTour} tourStatus={tour.status}/>}
       </div>
       <footer className="app-footer"><span>AGNES OPERATORLAB <i className="footer-pixel"/> Numerical optimization workspace</span><span>{lab.token==='demo-session'?'DEMO SESSION':lab.token?'API CONNECTED':'SIGN IN REQUIRED'} · v1.0.0</span></footer>
     </main>
+    <OnboardingTour
+      isOpen={tour.isOpen}
+      stepIndex={tour.stepIndex}
+      isDemoMode={lab.isDemoMode}
+      reducedMotion={Boolean(lab.settings?.reduced_motion)}
+      onNext={tour.nextStep}
+      onBack={tour.prevStep}
+      onSkip={tour.skipTour}
+      onFinish={tour.finishTour}
+    />
     {toast&&<div className="toast" role="status"><Check size={15}/>{toast}</div>}
   </div>
 }

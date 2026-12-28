@@ -5,6 +5,7 @@ import {
   Edit3, FileCode2, Gauge, Layers3, Play, Plus, RotateCcw, Search, ShieldCheck, Trash2, Upload, XCircle, Zap
 } from 'lucide-react'
 import type { useLab } from './hooks/useLab'
+import type { OnboardingTourStatus } from './onboarding/tourConfig'
 
 type Lab = ReturnType<typeof useLab>
 type SettingsTimezone = 'Asia/Kolkata' | 'UTC' | 'America/Los_Angeles'
@@ -476,9 +477,9 @@ export function LiveWorkspace({
     }}/>
 
     {uploadError && <p role="alert">{uploadError}</p>}
-    <div className="operator-layout">
+    <div className="operator-layout" data-tour="operator-workspace">
       <div className="editor-column">
-        <div className="panel editor-panel">
+        <div className="panel editor-panel" data-tour="code-editor">
           <div className="editor-toolbar">
             <div className="editor-file">
               <FileCode2 size={15}/>
@@ -518,7 +519,7 @@ export function LiveWorkspace({
         </div>
       </div>
 
-      <aside className="config-column">
+      <aside className="config-column" data-tour="operator-config">
         <section className="panel config-panel">
           <div className="config-heading">
             <div><div className="section-kicker">01 / OPERATOR</div><h2>Workload &amp; kernel</h2></div>
@@ -587,7 +588,7 @@ export function LiveAnalysis({ lab, go }: { lab: Lab; go: Go }) {
   return <>
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>AGNES / AI ANALYSIS</div><h1>Kernel analysis</h1><p>Findings come from the server-side Agnes call. Every observation is an AI hypothesis until measured by the sandbox.</p></div>
-      <div className="heading-actions">
+      <div className="heading-actions" data-tour="ai-analysis-controls">
         <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.suggest() }}>{lab.busy ? 'Generating…' : 'Generate suggestion'}</button>
         <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.analyze() }}><Zap size={15}/> {lab.busy ? 'Analyzing…' : 'Request analysis'}</button>
       </div>
@@ -698,7 +699,7 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
     try { await navigator.clipboard.writeText(text) } catch { /* ignore */ }
   }
 
-  return <>
+  return <div data-tour="candidate-comparison">
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / REVIEW</div><h1>Optimization review</h1><p>Approval authorizes execution; it does not establish correctness. Changing the candidate requires re-approval.</p></div>
       <div className="heading-actions">
@@ -779,7 +780,7 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
         <div className="change-stat"><span className="unchanged-box">~</span><span>Candidate version: {lab.suggestion?.source_id.slice(0, 12) ?? 'none'}</span></div>
       </section>
     </div>
-  </>
+  </div>
 }
 
 export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
@@ -857,7 +858,7 @@ export function LiveVerification({ lab, go }: { lab: Lab; go: Go }) {
     ? outputCase.candidate_output_preview as Array<Array<number | null>>
     : []
   const outputMeta = outputCase?.candidate_output as { shape?: number[]; dtype?: string; nbytes?: number } | undefined
-  return <>
+  return <div data-tour="numerical-verification">
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>VALIDATE / VERIFICATION CENTER</div><h1>Verification center</h1><p>Pass requires the numerical comparison against SciPy CSR. A finished process is not enough.</p></div>
       {verification && (
@@ -923,7 +924,7 @@ export function LiveVerification({ lab, go }: { lab: Lab; go: Go }) {
         </div>
       </section>
     </>}
-  </>
+  </div>
 }
 
 export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
@@ -942,7 +943,7 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
   const basePct = Math.max(12, Math.round((baseVal / maxVal) * 100))
   const candPct = Math.max(12, Math.round((candVal / maxVal) * 100))
 
-  return <>
+  return <div data-tour="benchmark-results">
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>VALIDATE / BENCHMARK LAB</div><h1>Performance benchmarks</h1><p>Speedup is shown only when verification passed. Samples are the recorded medians on CPU.</p></div>
       <div className="heading-actions">
@@ -1161,7 +1162,7 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
         </div>
       )}
     </section>
-  </>
+  </div>
 }
 
 export function LiveHistory({ lab, go }: { lab: Lab; go: Go }) {
@@ -1230,7 +1231,15 @@ export function LiveHistory({ lab, go }: { lab: Lab; go: Go }) {
   </>
 }
 
-export function LiveSettings({ lab }: { lab: Lab }) {
+export function LiveSettings({
+  lab,
+  onRestartTour,
+  tourStatus,
+}: {
+  lab: Lab
+  onRestartTour?: () => void
+  tourStatus?: OnboardingTourStatus | null
+}) {
   const settings = lab.settings
   const [name, setName] = useState(settings?.display_name ?? '')
   const [timezone, setTimezone] = useState<SettingsTimezone>(settings?.timezone ?? 'UTC')
@@ -1315,5 +1324,35 @@ export function LiveSettings({ lab }: { lab: Lab }) {
         Update password
       </button>
     </form>
+
+    {onRestartTour && (
+      <section className="panel settings-panel" style={{ marginTop: 16 }}>
+        <div className="section-kicker">ONBOARDING</div>
+        <h2 style={{ margin: '6px 0 4px' }}>Product tour</h2>
+        <div className="onboarding-settings-row">
+          <div className="onboarding-settings-copy">
+            <b>
+              Status:{' '}
+              {tourStatus === 'completed'
+                ? 'Completed'
+                : tourStatus === 'dismissed'
+                  ? 'Skipped'
+                  : 'Not completed'}
+              {lab.isDemoMode ? ' (Local demo)' : ''}
+            </b>
+            <span>
+              Walk through Operator Workspace, Agnes AI Analysis, Candidate Comparison, Numerical Verification, and Benchmark Results without executing code or modifying approvals.
+            </span>
+          </div>
+          <button
+            className="button button-secondary"
+            type="button"
+            onClick={onRestartTour}
+          >
+            <RotateCcw size={14} /> Restart product tour
+          </button>
+        </div>
+      </section>
+    )}
   </>
 }

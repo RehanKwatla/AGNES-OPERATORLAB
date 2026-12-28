@@ -54,6 +54,7 @@ def register_user(db: Session, payload: RegisterRequest) -> TokenResponse:
             default_atol=1e-6,
             require_verification=True,
             reduced_motion=False,
+            onboarding_tour_status="pending",
         )
     )
     log_activity(db, user_id=user.id, kind="user_registered", title="Account created", detail=payload.email, workspace_id=workspace.id)
@@ -536,5 +537,6 @@ def _settings_response(user: User, settings: UserSettings) -> SettingsResponse:
         default_atol=settings.default_atol,
         require_verification=settings.require_verification,
         reduced_motion=settings.reduced_motion,
+        onboarding_tour_status=settings.onboarding_tour_status,
         updated_at=settings.updated_at,
     )

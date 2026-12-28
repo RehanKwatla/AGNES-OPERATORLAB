@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.schemas.experiment import Language, Objective
 
+OnboardingTourStatus = Literal["pending", "completed", "dismissed"]
+
 
 class SettingsResponse(BaseModel):
     user_id: UUID
@@ -18,6 +20,7 @@ class SettingsResponse(BaseModel):
     default_atol: float
     require_verification: bool
     reduced_motion: bool
+    onboarding_tour_status: OnboardingTourStatus
     updated_at: datetime
 
 
@@ -33,6 +36,7 @@ class SettingsUpdate(BaseModel):
     default_atol: float | None = Field(default=None, gt=0, le=1)
     require_verification: bool | None = None
     reduced_motion: bool | None = None
+    onboarding_tour_status: OnboardingTourStatus | None = None
 
     @field_validator("email")
     @classmethod

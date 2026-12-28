@@ -211,3 +211,28 @@ def test_experiment_update_baseline_and_run_guards(database):
         json={"current_password": "operatorlab-test-password", "new_password": "new-secure-password-123"},
     )
     assert pw_res.status_code in (200, 401)
+
+
+def test_onboarding_tour_status_persists_per_user(database):
+    api = client()
+    user_a = register(api, "tour-a@example.com")
+    user_b = register(api, "tour-b@example.com")
+    headers_a = auth_headers(user_a["access_token"])
+    headers_b = auth_headers(user_b["access_token"])
+
+    assert api.get("/api/v1/settings", headers=headers_a).json()["onboarding_tour_status"] == "pending"
+    assert api.get("/api/v1/settings", headers=headers_b).json()["onboarding_tour_status"] == "pending"
+
+    dismissed = api.patch("/api/v1/settings", headers=headers_a, json={"onboarding_tour_status": "dismissed"})
+    assert dismissed.status_code == 200
+    assert dismissed.json()["onboarding_tour_status"] == "dismissed"
+
+    # Other user's onboarding state must stay independent.
+    assert api.get("/api/v1/settings", headers=headers_b).json()["onboarding_tour_status"] == "pending"
+
+    completed = api.patch("/api/v1/settings", headers=headers_a, json={"onboarding_tour_status": "completed"})
+    assert completed.status_code == 200
+    assert completed.json()["onboarding_tour_status"] == "completed"
+
+    invalid = api.patch("/api/v1/settings", headers=headers_a, json={"onboarding_tour_status": "unknown"})
+    assert invalid.status_code == 422

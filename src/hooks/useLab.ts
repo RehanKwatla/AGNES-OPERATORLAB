@@ -1,6 +1,7 @@
 import { currentSuggestion } from '../source-selection'
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type ActivityItem, type Analysis, type CompareRunsResponse, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type RunSummary, type ScalingSweepResponse, type Settings, type UsageSummary } from '../api/client'
+import { ApiError, api, type ActivityItem, type Analysis, type CompareRunsResponse, type Experiment, type HistoryItem, type OnboardingTourStatus, type Operator, type Project, type RunResults, type RunSummary, type ScalingSweepResponse, type Settings, type UsageSummary } from '../api/client'
+import { DEMO_TOUR_STORAGE_KEY } from '../onboarding/tourConfig'
 
 const TOKEN_KEY = 'operatorlab-token'
 const EXPERIMENT_KEY = 'operatorlab-experiment'
@@ -124,6 +125,9 @@ export function useLab(notify: (message: string) => void) {
     return stored
   })
   const [displayName, setDisplayName] = useState('Signed out')
+  const [userId, setUserId] = useState<string | null>(null)
+  const [settingsLoaded, setSettingsLoaded] = useState(false)
+  const [justRegistered, setJustRegistered] = useState(false)
   const [projects, setProjects] = useState<Project[]>([])
   const [operators, setOperators] = useState<Operator[]>([])
   const [history, setHistory] = useState<HistoryItem[]>([])
@@ -153,6 +157,8 @@ export function useLab(notify: (message: string) => void) {
       setHistory(demo.history)
       setActivity(demo.activity)
       setSettings(demo.settings)
+      setUserId(null)
+      setSettingsLoaded(true)
       setDisplayName(demo.settings.display_name)
       setExperiment(prev => prev ?? demo.experiment)
       setAnalysis(prev => prev ?? demo.analysis)
@@ -167,6 +173,8 @@ export function useLab(notify: (message: string) => void) {
     setHistory(historyPage.items)
     setActivity(activityPage.items)
     setSettings(settingsRow)
+    setUserId(me.id ?? settingsRow.user_id ?? null)
+    setSettingsLoaded(true)
     setDisplayName(me.display_name)
     setUsage(usageData)
     const experimentId = sessionStorage.getItem(EXPERIMENT_KEY)
@@ -206,6 +214,9 @@ export function useLab(notify: (message: string) => void) {
         sessionStorage.removeItem(TOKEN_KEY)
         sessionStorage.removeItem(EXPERIMENT_KEY)
         setToken(null)
+        setUserId(null)
+        setSettingsLoaded(false)
+        setJustRegistered(false)
         setProjects([])
         setHistory([])
         setActivity([])
@@ -222,8 +233,10 @@ export function useLab(notify: (message: string) => void) {
     })
   }, [token, refresh])
 
-  const remember = (accessToken: string, name: string) => {
+  const remember = (accessToken: string, name: string, id?: string) => {
     sessionStorage.setItem(TOKEN_KEY, accessToken)
+    setSettingsLoaded(false)
+    setUserId(id ?? null)
     setToken(accessToken)
     setDisplayName(name)
   }
@@ -257,7 +270,9 @@ export function useLab(notify: (message: string) => void) {
   }
 
   return {
-    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, usageWindow, experimentRuns,
+    token, userId, isDemoMode: token === DEMO_TOKEN, settingsLoaded, justRegistered,
+    consumeJustRegistered: useCallback(() => setJustRegistered(false), []),
+    displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, usageWindow, experimentRuns,
     loadUsage: (window: '7d' | '30d' | '90d') => guard(async () => {
       setUsageWindow(window)
       if (!token || token === DEMO_TOKEN) return
@@ -265,7 +280,8 @@ export function useLab(notify: (message: string) => void) {
     }),
     demoLogin: () => guard(async () => {
       const result = await api.login({ email: 'rehan.khan@atlas-research.dev', password: 'operatorlab-local-demo' })
-      remember(result.access_token, result.user.display_name)
+      setJustRegistered(false)
+      remember(result.access_token, result.user.display_name, result.user.id)
       notify('Signed in with demo account')
     }),
     selectExperiment: (experimentId: string) => guard(async () => {
@@ -307,15 +323,17 @@ export function useLab(notify: (message: string) => void) {
     }),
     login: (email: string, password: string) => guard(async () => {
       const result = await api.login({ email, password })
-      remember(result.access_token, result.user.display_name)
+      setJustRegistered(false)
+      remember(result.access_token, result.user.display_name, result.user.id)
       notify('Signed in')
     }),
     register: (email: string, password: string, displayNameValue: string) => guard(async () => {
       const result = await api.register({ email, password, display_name: displayNameValue })
-      remember(result.access_token, result.user.display_name)
+      setJustRegistered(true)
+      remember(result.access_token, result.user.display_name, result.user.id)
       notify('Account created')
     }),
-    logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); sessionStorage.removeItem(DEMO_PROJECTS_KEY); setToken(null); setProjects([]); setHistory([]); setActivity([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setReviewState({ source_id: '', decision: 'awaiting', reviewer: null }); setRun(null) },
+    logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); sessionStorage.removeItem(DEMO_PROJECTS_KEY); setToken(null); setUserId(null); setSettingsLoaded(false); setJustRegistered(false); setSettings(null); setProjects([]); setHistory([]); setActivity([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setReviewState({ source_id: '', decision: 'awaiting', reviewer: null }); setRun(null) },
     createProject: (name: string, description: string) => guard(async () => {
       if (!token) throw new Error('Sign in to create a project.')
       if (token === DEMO_TOKEN) {
@@ -566,6 +584,26 @@ export function useLab(notify: (message: string) => void) {
       setSettings(await api.saveSettings(token, body))
       notify('Settings saved')
     }),
+    saveOnboardingStatus: async (status: OnboardingTourStatus) => {
+      if (!token) return
+      if (token === DEMO_TOKEN) {
+        try {
+          window.localStorage.setItem(DEMO_TOUR_STORAGE_KEY, status)
+        } catch {
+          // Storage unavailable
+        }
+        setSettings(prev => (prev ? { ...prev, onboarding_tour_status: status } : prev))
+        return
+      }
+      setSettings(prev => (prev ? { ...prev, onboarding_tour_status: status } : prev))
+      try {
+        const updated = await api.saveSettings(token, { onboarding_tour_status: status })
+        setSettings(updated)
+      } catch {
+        // Older backends without onboarding_tour_status remain compatible via
+        // the per-user localStorage cache maintained by useOnboardingTour.
+      }
+    },
     changePassword: (currentPassword: string, newPassword: string) => guard(async () => {
       if (!token || token === DEMO_TOKEN) return
       await api.changePassword(token, currentPassword, newPassword)
