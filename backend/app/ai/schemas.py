@@ -43,12 +43,21 @@ class CandidateGenerationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source_code: str = Field(min_length=1, max_length=200_000)
-    function_name: Literal["sparse_gemm", "dot_product", "layer_norm"] = "sparse_gemm"
+    function_name: Literal[
+        "sparse_gemm",
+        "dot_product",
+        "layer_norm",
+        "dense_gemm",
+        "tree_reduction",
+        "prefix_scan",
+        "fir_convolution",
+        "finite_difference",
+    ] = "sparse_gemm"
     language: Literal["Python"] = "Python"
     instructions: str = Field(default="", max_length=4000)
     top_p: float = Field(default=0.9, gt=0.0, le=1.0)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
-    max_tokens: int = Field(default=1024, ge=64, le=4096)
+    max_tokens: int = Field(default=4096, ge=64, le=8192)
     num_candidates: Literal[5] = 5
 
     @field_validator("source_code")
@@ -89,8 +98,26 @@ class GeneratedCandidate(BaseModel):
 
 class CandidateBatch(BaseModel):
     batch_id: str
-    operator: Literal["sparse-gemm", "dot-product", "layer-normalization"] = "sparse-gemm"
-    function_name: Literal["sparse_gemm", "dot_product", "layer_norm"] = "sparse_gemm"
+    operator: Literal[
+        "sparse-gemm",
+        "dot-product",
+        "layer-normalization",
+        "blocked-gemm",
+        "tree-reduction",
+        "prefix-scan",
+        "fir-convolution",
+        "finite-difference",
+    ] = "sparse-gemm"
+    function_name: Literal[
+        "sparse_gemm",
+        "dot_product",
+        "layer_norm",
+        "dense_gemm",
+        "tree_reduction",
+        "prefix_scan",
+        "fir_convolution",
+        "finite_difference",
+    ] = "sparse_gemm"
     prompt_version: str
     parent_source_sha256: str
     requested_candidates: int

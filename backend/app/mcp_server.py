@@ -604,7 +604,7 @@ def api_compare_runs(left_run_id: str, right_run_id: str, token: str = "") -> Ca
 
 @mcp.tool(
     title="Generate Nucleus Sampling candidates via API",
-    description="Trigger multi-candidate Top-p code generation and sandbox verification for a supported experiment (sparse-gemm, dot-product, or layer-normalization) on the OperatorLab backend.",
+    description="Trigger multi-candidate Top-p code generation and backend verification for a supported experiment (from the backend capability registry) on the OperatorLab backend.",
 )
 def api_generate_candidates(
     experiment_id: str,
@@ -613,7 +613,7 @@ def api_generate_candidates(
     function_name: str = "sparse_gemm",
     top_p: float = 0.9,
     temperature: float = 0.7,
-    max_tokens: int = 1024,
+    max_tokens: int = 4096,
     token: str = "",
 ) -> CallToolResult:
     try:

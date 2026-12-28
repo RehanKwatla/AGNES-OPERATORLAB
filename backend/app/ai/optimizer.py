@@ -15,21 +15,30 @@ from app.services.identity import _sha256
 
 
 def suggest_candidate(db: Session, user: User, experiment_id) -> SuggestionResult:
+    from app.core.capabilities import OPERATOR_CAPABILITIES
+    from app.core.errors import AppError
+
     experiment = owned_experiment(db, user.id, experiment_id)
     operator = operator_by_id(db, experiment.operator_id)
+    cap = OPERATOR_CAPABILITIES.get(operator.code)
+    if not operator.executable or cap is None or not cap.candidate_generation_supported:
+        raise AppError(
+            422,
+            "unsupported_operator",
+            f"Operator '{operator.code}' is not enabled for AI candidate generation.",
+        )
     baseline = latest_source(db, experiment.id, "baseline")
     if baseline is None:
-        from app.core.errors import AppError
-
         raise AppError(422, "source_required", "This experiment has no baseline source.")
     started = datetime.now(timezone.utc)
-    body, retries = chat(suggestion_messages(operator=operator.name, source=baseline.content))
+    body, retries = chat(suggestion_messages(operator=operator.name, source=baseline.content, operator_code=operator.code))
     content = parse_source(message_text(body))
     prompt_tokens, completion_tokens, response_id = usage(body)
     model = body.get("model") if isinstance(body.get("model"), str) else "agnes-2.5-flash"
     metadata = {
         "model": model,
         "prompt_version": PROMPT_VERSION,
+        "operator_code": operator.code,
         "input_hash": hashlib.sha256(baseline.content.encode("utf-8")).hexdigest(),
         "parent_source_id": str(baseline.id),
         "response_id": response_id,
@@ -41,7 +50,7 @@ def suggest_candidate(db: Session, user: User, experiment_id) -> SuggestionResul
     artifact = SourceArtifact(
         experiment_id=experiment.id,
         role="suggestion",
-        filename="agnes_sparse_gemm.py",
+        filename=f"agnes_{operator.code.replace('-', '_')}.py",
         language="Python",
         content=content,
         content_sha256=_sha256(content),

@@ -9,10 +9,19 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.candidate_generator import generate_candidates
-from app.ai.prompt_builder import DOT_PRODUCT_PROMPT_VERSION, GENERATION_PROMPT_VERSION, LAYER_NORM_PROMPT_VERSION
+from app.ai.prompt_builder import (
+    BLOCKED_GEMM_PROMPT_VERSION,
+    DOT_PRODUCT_PROMPT_VERSION,
+    FINITE_DIFFERENCE_PROMPT_VERSION,
+    FIR_CONVOLUTION_PROMPT_VERSION,
+    GENERATION_PROMPT_VERSION,
+    LAYER_NORM_PROMPT_VERSION,
+    PREFIX_SCAN_PROMPT_VERSION,
+    TREE_REDUCTION_PROMPT_VERSION,
+)
 from app.ai.schemas import CandidateGenerationRequest
 from app.config import get_settings
-from app.core.capabilities import get_capability
+from app.core.capabilities import generation_supported_operators, get_capability
 from app.core.errors import AppError
 from app.models import CandidateArtifact, CandidateBatch, CandidateEvaluation, Experiment, User
 from app.models.base import utcnow
@@ -198,10 +207,11 @@ def create_candidate_batch(
     except KeyError as exc:
         raise AppError(422, "unsupported_operator", f"Operator '{operator.code}' is not supported.") from exc
     if not capability.candidate_generation_supported:
+        supported = ", ".join(sorted(generation_supported_operators()))
         raise AppError(
             422,
             "unsupported_operator",
-            f"Multi-candidate Nucleus Sampling is not enabled for '{operator.code}'. Supported: sparse-gemm, dot-product.",
+            f"Multi-candidate Nucleus Sampling is not enabled for '{operator.code}'. Supported: {supported}.",
         )
     if capability.requires_density and experiment.density is None:
         raise AppError(422, "invalid_experiment", f"{capability.name} experiment requires a density value.")
@@ -215,13 +225,15 @@ def create_candidate_batch(
         raise AppError(409, "batch_in_progress", "A candidate generation batch is already active for this experiment.")
 
     baseline = latest_source(db, experiment.id, "baseline")
-    prompt_ver = (
-        DOT_PRODUCT_PROMPT_VERSION
-        if capability.code == "dot-product"
-        else LAYER_NORM_PROMPT_VERSION
-        if capability.code == "layer-normalization"
-        else GENERATION_PROMPT_VERSION
-    )
+    prompt_ver = {
+        "dot-product": DOT_PRODUCT_PROMPT_VERSION,
+        "layer-normalization": LAYER_NORM_PROMPT_VERSION,
+        "blocked-gemm": BLOCKED_GEMM_PROMPT_VERSION,
+        "tree-reduction": TREE_REDUCTION_PROMPT_VERSION,
+        "prefix-scan": PREFIX_SCAN_PROMPT_VERSION,
+        "fir-convolution": FIR_CONVOLUTION_PROMPT_VERSION,
+        "finite-difference": FINITE_DIFFERENCE_PROMPT_VERSION,
+    }.get(capability.code, GENERATION_PROMPT_VERSION)
     batch = CandidateBatch(
         experiment_id=experiment.id,
         requested_by_user_id=user.id,
@@ -303,8 +315,8 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
         instructions=batch.instructions or "",
         top_p=float(cfg.get("top_p", 0.9)),
         temperature=float(cfg.get("temperature", 0.7)),
-        max_tokens=int(cfg.get("max_tokens", 1024)),
-        num_candidates=5,
+        max_tokens=int(cfg.get("max_tokens", 4096)),
+        num_candidates=int(cfg.get("num_candidates", 5)),
     )
 
     batch.status = "generating"
@@ -411,7 +423,7 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
             execution_status=report.execution_status,
             verification_status=report.verification_status,
             rejection_reason=report.rejection_reason,
-            oracle=str(report.configuration.get("reference") or "scipy.sparse.csr_matrix multiplication"),
+            oracle=str(report.configuration.get("reference") or get_capability(batch.operator_code).reference_description),
             atol=float(report.configuration.get("atol") or experiment.atol),
             max_abs_error=report.max_absolute_error,
             max_rel_error=report.max_relative_error,
