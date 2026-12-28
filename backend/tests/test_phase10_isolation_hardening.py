@@ -1,5 +1,4 @@
 import concurrent.futures
-import shutil
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,8 +9,8 @@ import pytest
 from app.engine import sandbox
 
 pytestmark = pytest.mark.skipif(
-    not sys.platform.startswith("linux") or shutil.which("bwrap") is None,
-    reason="Phase 10 isolation hardening tests require Linux with bwrap installed.",
+    not sys.platform.startswith("linux"),
+    reason="Phase 10 isolation hardening tests require Linux.",
 )
 
 
@@ -34,27 +33,32 @@ def _run_job(source: str, *, timeout: float = 10.0, memory_bytes: int = 512 * 10
         )
 
 
-def test_sandbox_capabilities_and_startup_check_pass_on_bwrap_host():
+def test_sandbox_capabilities_and_startup_check_pass_on_restricted_worker_host():
     caps = sandbox.verify_sandbox_startup()
-    assert caps["bwrap_available"] is True
-    assert caps["backend"] == "bubblewrap-unshare-net+pid+rlimit"
-    assert isinstance(caps["bwrap_version"], str) and "bubblewrap" in caps["bwrap_version"]
+    assert caps["backend"] == "landlock-seccomp-dropuid-v1"
+    assert caps["candidate_uid"] == 65534
+    assert caps["candidate_capabilities"] == "dropped_all"
+    assert caps["verification"]["status"] == "verified"
     assert isinstance(caps["cgroup_v2_available"], bool)
 
 
-def test_verify_sandbox_startup_fails_closed_when_required_and_bwrap_missing(monkeypatch):
+def test_verify_sandbox_startup_fails_closed_when_profile_is_missing(monkeypatch):
     monkeypatch.setenv("SANDBOX_OS_ISOLATION", "required")
-    monkeypatch.setattr(sandbox, "_bwrap_path", lambda: None)
+    monkeypatch.setattr(sandbox, "local_verification", lambda: sandbox.IsolationVerification("unavailable", "landlock_unavailable"))
     with pytest.raises(RuntimeError, match="SANDBOX_OS_ISOLATION=required"):
         sandbox.verify_sandbox_startup()
 
 
-def test_concurrent_bwrap_jobs_isolated_and_independent_timeout():
+def test_concurrent_worker_jobs_are_isolated_and_have_independent_timeouts():
     ok_src = """
 import os, pathlib, numpy as np
 def dot_product(a, b):
-    # Each job writes a unique marker file; another job must never see it.
-    pathlib.Path("/workspace/job_secret.txt").write_text("job-private")
+    # Candidate workspaces are read-only; only isolated /tmp is writable.
+    try:
+        pathlib.Path("/workspace/job_secret.txt").write_text("job-private")
+        raise RuntimeError("WORKSPACE_WRITE_ALLOWED")
+    except OSError:
+        pass
     return np.dot(a, b)
 """
     hang_src = """
@@ -73,7 +77,8 @@ def dot_product(a, b):
     for r in (r1, r2, r3):
         assert r.returncode == 0, r.stderr
         assert r.timed_out is False
-        assert r.sandbox == "bubblewrap-unshare-net+pid+rlimit"
+        assert r.sandbox == "landlock-seccomp-dropuid-v1"
+        assert r.measurement_verified is True
     assert rh.timed_out is True
 
 
@@ -100,3 +105,14 @@ def dot_product(a, b):
     assert res.returncode != 0
     assert res.timed_out is False
     assert "MemoryError" in res.stderr or "RLIMIT_AS" in str(res.resource_limits)
+
+
+def test_unusable_restricted_worker_profile_is_not_reported_ready(monkeypatch, tmp_path):
+    monkeypatch.setenv("SANDBOX_OS_ISOLATION", "required")
+    monkeypatch.setattr(sandbox, "local_verification", lambda: sandbox.IsolationVerification("unavailable", "landlock_unavailable"))
+    assert sandbox.sandbox_backend() == "os-isolation-unavailable"
+    with pytest.raises(RuntimeError, match="SANDBOX_OS_ISOLATION=required"):
+        sandbox.verify_sandbox_startup()
+    from app.engine.isolation import SandboxUnavailable
+    with pytest.raises(SandboxUnavailable, match="OS-isolated execution is unavailable"):
+        sandbox._command(tmp_path, tmp_path / "harness.py")

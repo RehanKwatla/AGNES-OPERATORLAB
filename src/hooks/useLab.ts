@@ -1,6 +1,8 @@
 import { currentSuggestion, latestBaseline } from '../source-selection'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, api, type ActivityItem, type Analysis, type CandidateBatch, type CandidateDetail, type CompareRunsResponse, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type RunSummary, type ScalingSweepResponse, type Settings, type UsageSummary } from '../api/client'
+import type { OnboardingTourStatus } from '../api/client'
+import { DEMO_TOUR_STORAGE_KEY } from '../onboarding/tourConfig'
 import { NUCLEUS_DEFAULTS, formatBatchError, getNucleusOperatorSpec, isActiveBatchStatus, isValidBatchResponse } from '../nucleus'
 import {
   AUTHORITATIVE_OPERATOR_CATALOG,
@@ -108,8 +110,19 @@ function createDemoState() {
 }
 
 export function useLab(notify: (message: string) => void) {
-  const [token, setToken] = useState<string | null>(() => sessionStorage.getItem(TOKEN_KEY))
+  const [token, setToken] = useState<string | null>(() => {
+    const stored = sessionStorage.getItem(TOKEN_KEY)
+    if (stored === DEMO_TOKEN) {
+      sessionStorage.removeItem(TOKEN_KEY)
+      sessionStorage.removeItem(EXPERIMENT_KEY)
+      return null
+    }
+    return stored
+  })
   const [displayName, setDisplayName] = useState('Signed out')
+  const [userId, setUserId] = useState<string | null>(null)
+  const [settingsLoaded, setSettingsLoaded] = useState(false)
+  const [justRegistered, setJustRegistered] = useState(false)
   const [projects, setProjects] = useState<Project[]>([])
   const [operators, setOperators] = useState<Operator[]>([])
   const [operatorsLoading, setOperatorsLoading] = useState(true)
@@ -150,6 +163,8 @@ export function useLab(notify: (message: string) => void) {
       setHistory(demo.history)
       setActivity(demo.activity)
       setSettings(demo.settings)
+      setUserId(null)
+      setSettingsLoaded(true)
       setDisplayName(demo.settings.display_name)
       setExperiment(prev => prev ?? demo.experiment)
       setAnalysis(prev => prev ?? demo.analysis)
@@ -164,6 +179,8 @@ export function useLab(notify: (message: string) => void) {
     setHistory(historyPage.items)
     setActivity(activityPage.items)
     setSettings(settingsRow)
+    setUserId(me.id ?? settingsRow.user_id ?? null)
+    setSettingsLoaded(true)
     setDisplayName(me.display_name)
     setUsage(usageData)
     const experimentId = sessionStorage.getItem(EXPERIMENT_KEY)
@@ -224,6 +241,9 @@ export function useLab(notify: (message: string) => void) {
         sessionStorage.removeItem(TOKEN_KEY)
         sessionStorage.removeItem(EXPERIMENT_KEY)
         setToken(null)
+        setUserId(null)
+        setSettingsLoaded(false)
+        setJustRegistered(false)
         setProjects([])
         setHistory([])
         setActivity([])
@@ -240,8 +260,10 @@ export function useLab(notify: (message: string) => void) {
     })
   }, [token, refresh])
 
-  const remember = (accessToken: string, name: string) => {
+  const remember = (accessToken: string, name: string, id?: string) => {
     sessionStorage.setItem(TOKEN_KEY, accessToken)
+    setSettingsLoaded(false)
+    setUserId(id ?? null)
     setToken(accessToken)
     setDisplayName(name)
   }
@@ -285,6 +307,18 @@ export function useLab(notify: (message: string) => void) {
     }
     setBatchError('Batch polling timed out while waiting for the backend worker. Click Refresh status to check again.')
   }, [])
+
+  const runExperiment = async (accessToken: string, experimentId: string) => {
+    const created = await api.createRun(accessToken, experimentId)
+    let status = created.status
+    for (let attempt = 0; attempt < 90 && (status === 'queued' || status === 'running'); attempt += 1) {
+      await new Promise(resolve => window.setTimeout(resolve, 1000))
+      status = (await api.runStatus(accessToken, created.id)).status
+    }
+    setRun(await api.runResults(accessToken, created.id))
+    await refresh().catch(() => {})
+    notify(status === 'failed' ? 'Run failed. See Execution Monitor for details.' : status === 'succeeded' ? 'Run finished' : 'Run is still in progress')
+  }
 
   // W-02: hydrate human approval state from backend whenever active suggestion changes (survives page reload).
   useEffect(() => {
@@ -351,7 +385,9 @@ export function useLab(notify: (message: string) => void) {
   }, [token, experiment?.id, pollCandidateBatch])
 
   return {
-    token, displayName, projects, operators, operatorsLoading, operatorsError, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, usageWindow, experimentRuns,
+    token, userId, isDemoMode: token === DEMO_TOKEN, settingsLoaded, justRegistered,
+    consumeJustRegistered: useCallback(() => setJustRegistered(false), []),
+    displayName, projects, operators, operatorsLoading, operatorsError, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, usageWindow, experimentRuns,
     candidateBatch, batchIntelligence, selectedCandidate, batchBusy, batchError,
     loadUsage: (window: '7d' | '30d' | '90d') => guard(async () => {
       setUsageWindow(window)
@@ -359,18 +395,10 @@ export function useLab(notify: (message: string) => void) {
       setUsage(await api.usage(token, window))
     }),
     demoLogin: () => guard(async () => {
-      if (health === 'ok') {
-        try {
-          const result = await api.login({ email: 'rehan.khan@atlas-research.dev', password: 'operatorlab-local-demo' })
-          remember(result.access_token, result.user.display_name)
-          notify('Signed in with demo account')
-          return
-        } catch {
-          // Fall back to local demo session if seeded account is unavailable
-        }
-      }
-      remember(DEMO_TOKEN, 'Rehan Khan (Demo)')
-      notify('Signed in with local demo session')
+      const result = await api.login({ email: 'rehan.khan@atlas-research.dev', password: 'operatorlab-local-demo' })
+      setJustRegistered(false)
+      remember(result.access_token, result.user.display_name, result.user.id)
+      notify('Signed in with demo account')
     }),
     selectExperiment: (experimentId: string) => guard(async () => {
       if (!token) return
@@ -411,12 +439,14 @@ export function useLab(notify: (message: string) => void) {
     }),
     login: (email: string, password: string) => guard(async () => {
       const result = await api.login({ email, password })
-      remember(result.access_token, result.user.display_name)
+      setJustRegistered(false)
+      remember(result.access_token, result.user.display_name, result.user.id)
       notify('Signed in')
     }),
     register: (email: string, password: string, displayNameValue: string) => guard(async () => {
       const result = await api.register({ email, password, display_name: displayNameValue })
-      remember(result.access_token, result.user.display_name)
+      setJustRegistered(true)
+      remember(result.access_token, result.user.display_name, result.user.id)
       notify('Account created')
     }),
     logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); sessionStorage.removeItem(DEMO_PROJECTS_KEY); setToken(null); setProjects([]); setHistory([]); setActivity([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setReviewState(emptyReviewState()); setRun(null) },
@@ -503,8 +533,18 @@ export function useLab(notify: (message: string) => void) {
       setAnalysis(null)
       setSuggestion(null)
       setRun(null)
-      await refresh()
+      await refresh().catch(() => {})
       notify('Experiment saved')
+    }),
+    createExperimentAndRun: (body: Record<string, unknown>) => guard(async () => {
+      if (!token || token === DEMO_TOKEN) throw new Error('Sign in to the live workspace to run an experiment.')
+      const created = await api.createExperiment(token, body)
+      sessionStorage.setItem(EXPERIMENT_KEY, created.id)
+      setExperiment(created)
+      setAnalysis(null)
+      setSuggestion(null)
+      setRun(null)
+      await runExperiment(token, created.id)
     }),
     updateExperiment: (body: Record<string, unknown>) => guard(async () => {
       if (!token || !experiment) return
@@ -716,15 +756,7 @@ export function useLab(notify: (message: string) => void) {
         }
         throw new Error('This local demo session cannot execute Python source. Sign in to the backend demo account to run the candidate in the sandbox.')
       }
-      const created = await api.createRun(token, experiment.id)
-      let status = created.status
-      for (let attempt = 0; attempt < 90 && status !== 'succeeded' && status !== 'failed'; attempt += 1) {
-        await new Promise(resolve => window.setTimeout(resolve, 1000))
-        status = (await api.runStatus(token, created.id)).status
-      }
-      setRun(await api.runResults(token, created.id))
-      await refresh()
-      notify(status === 'failed' ? 'Run failed' : 'Run finished')
+      await runExperiment(token, experiment.id)
     }),
     rerun: (runId: string) => guard(async () => {
       if (!token) return
@@ -763,6 +795,26 @@ export function useLab(notify: (message: string) => void) {
       setSettings(await api.saveSettings(token, body))
       notify('Settings saved')
     }),
+    saveOnboardingStatus: async (status: OnboardingTourStatus) => {
+      if (!token) return
+      if (token === DEMO_TOKEN) {
+        try {
+          window.localStorage.setItem(DEMO_TOUR_STORAGE_KEY, status)
+        } catch {
+          // Storage unavailable
+        }
+        setSettings(prev => (prev ? { ...prev, onboarding_tour_status: status } : prev))
+        return
+      }
+      setSettings(prev => (prev ? { ...prev, onboarding_tour_status: status } : prev))
+      try {
+        const updated = await api.saveSettings(token, { onboarding_tour_status: status })
+        setSettings(updated)
+      } catch {
+        // Older backends without onboarding_tour_status remain compatible via
+        // the per-user localStorage cache maintained by useOnboardingTour.
+      }
+    },
     changePassword: (currentPassword: string, newPassword: string) => guard(async () => {
       if (!token || token === DEMO_TOKEN) return
       await api.changePassword(token, currentPassword, newPassword)

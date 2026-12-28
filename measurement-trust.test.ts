@@ -35,6 +35,19 @@ describe('P1.3 Task I — frontend measurement trust-state policy', () => {
     assert.equal(gateVerifiedSpeedup(1.85, state), 1.85)
   })
 
+  it('accepts canonical measurement_status and rejects conflicting legacy trust state', () => {
+    assert.equal(deriveMeasurementTrustState({
+      runStatus: 'succeeded', verificationStatus: 'pass',
+      measurementVerified: true, measurementMethod: 'host_wall_process',
+      measurementStatus: 'MEASUREMENT_VERIFIED',
+    }), 'MEASUREMENT_VERIFIED')
+    assert.equal(deriveMeasurementTrustState({
+      runStatus: 'succeeded', verificationStatus: 'pass',
+      measurementVerified: true, measurementMethod: 'host_wall_process',
+      measurementStatus: 'MEASUREMENT_VERIFIED', measurementTrustState: 'MEASUREMENT_FAILED',
+    }), 'MEASUREMENT_FAILED')
+  })
+
   it('returns MEASUREMENT_VERIFIED when every case has verified host_wall_process provenance', () => {
     const state = deriveMeasurementTrustState({
       runStatus: 'succeeded',
@@ -114,49 +127,12 @@ describe('P1.3 Task I — frontend measurement trust-state policy', () => {
       3.0,
     )
     assert.equal(
-      verifiedSpeedup({
-        ...base,
-        evaluation: { execution_status: 'succeeded', verification_status: 'pass', speedup: 3.0, rank: 1, measurement_status: 'MEASUREMENT_FAILED' },
-      }),
+      verifiedSpeedup({ ...base, evaluation: { execution_status: 'succeeded', verification_status: 'pass', speedup: 4.0, rank: 1, measurement_status: 'MEASUREMENT_VERIFIED' } }),
+      4.0,
+    )
+    assert.equal(
+      verifiedSpeedup({ ...base, evaluation: { execution_status: 'succeeded', verification_status: 'pass', speedup: 4.0, rank: 1, measurement_status: 'MEASUREMENT_VERIFIED', measurement_trust_state: 'MEASUREMENT_FAILED' } }),
       null,
-    )
-    assert.equal(
-      verifiedSpeedup({
-        ...base,
-        evaluation: { execution_status: 'succeeded', verification_status: 'pass', speedup: 3.0, rank: 1, measurement_verified: true, measurement_status: 'MEASUREMENT_VERIFIED' },
-      }),
-      3.0,
-    )
-  })
-
-  it('honors backend b2492fc measurement_status and fails closed when status labels conflict', () => {
-    assert.equal(
-      deriveMeasurementTrustState({
-        runStatus: 'succeeded',
-        verificationStatus: 'pass',
-        measurementStatus: 'MEASUREMENT_VERIFIED',
-        measurementVerified: true,
-      }),
-      'MEASUREMENT_VERIFIED',
-    )
-    assert.equal(
-      deriveMeasurementTrustState({
-        runStatus: 'succeeded',
-        verificationStatus: 'pass',
-        measurementStatus: 'MEASUREMENT_FAILED',
-        measurementVerified: true,
-      }),
-      'MEASUREMENT_FAILED',
-    )
-    assert.equal(
-      deriveMeasurementTrustState({
-        runStatus: 'succeeded',
-        verificationStatus: 'pass',
-        measurementStatus: 'MEASUREMENT_VERIFIED',
-        measurementTrustState: 'UNVERIFIED',
-        measurementVerified: true,
-      }),
-      'MEASUREMENT_FAILED',
     )
   })
 })

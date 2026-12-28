@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "operatorlab": {
+      "type": "streamable-http",
+      "url": "https://agnes-operatorlab-api.onrender.com/mcp/",
+      "headers": {
+        "Authorization": "Bearer ${OPERATORLAB_API_TOKEN}"
+      }
+    }
+  }
+}

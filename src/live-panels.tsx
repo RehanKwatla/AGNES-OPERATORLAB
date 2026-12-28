@@ -8,6 +8,7 @@ import {
   Edit3, FileCode2, Gauge, Layers3, Play, Plus, RotateCcw, Search, ShieldCheck, Trash2, Upload, XCircle, Zap
 } from 'lucide-react'
 import type { useLab } from './hooks/useLab'
+import type { OnboardingTourStatus } from './onboarding/tourConfig'
 
 type Lab = ReturnType<typeof useLab>
 type SettingsTimezone = 'Asia/Kolkata' | 'UTC' | 'America/Los_Angeles'
@@ -222,7 +223,7 @@ export function LiveDashboard({ lab, go }: { lab: Lab; go: Go }) {
   </div>
 }
 
-export function LiveProjects({ lab, go }: { lab: Lab; go: Go }) {
+export function LiveProjects({ lab, go, onOpenProject }: { lab: Lab; go: Go; onOpenProject: (id: string) => void }) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [createAttempted, setCreateAttempted] = useState(false)
@@ -339,7 +340,7 @@ export function LiveProjects({ lab, go }: { lab: Lab; go: Go }) {
             >
               <Trash2 size={14}/>
             </button>
-            <button className="project-open" aria-label={`Open ${project.name}`} onClick={() => go('Operator Workspace')}><ArrowRight size={16}/></button>
+            <button className="project-open" aria-label={`Open ${project.name}`} disabled={project.status === 'archived'} onClick={() => onOpenProject(project.id)}><ArrowRight size={16}/></button>
           </div>
         </article>
       ))}
@@ -353,16 +354,18 @@ export function LiveWorkspace({
   go,
   initialPrompt = '',
   initialOperatorName = '',
+  initialProjectId = '',
   onClearInitial,
 }: {
   lab: Lab
   go: Go
   initialPrompt?: string
   initialOperatorName?: string
+  initialProjectId?: string
   onClearInitial?: () => void
 }) {
-  const [projectId, setProjectId] = useState(lab.projects[0]?.id ?? '')
-  const [operatorId, setOperatorId] = useState(lab.operators.find(item => item.executable)?.id ?? '')
+  const [projectId, setProjectId] = useState(initialProjectId || lab.projects.find(item => item.status === 'active')?.id || '')
+  const [operatorId, setOperatorId] = useState((lab.operators.find(item => item.code === 'sparse-gemm') ?? lab.operators.find(item => item.executable))?.id ?? '')
   const [name, setName] = useState(initialPrompt || 'Sparse multiply')
   const [rows, setRows] = useState(8)
   const [cols, setCols] = useState(8)
@@ -387,7 +390,10 @@ export function LiveWorkspace({
   const uploadSeqRef = useRef(0)
 
   useEffect(() => {
-    if (!projectId && lab.projects.length > 0) setProjectId(lab.projects[0].id)
+    if (!projectId) {
+      const first = lab.projects.find(item => item.status === 'active')
+      if (first) setProjectId(first.id)
+    }
   }, [projectId, lab.projects])
 
   useEffect(() => {
@@ -396,7 +402,7 @@ export function LiveWorkspace({
       if (matched) setOperatorId(matched.id)
       onClearInitial?.()
     } else if (!operatorId && lab.operators.length > 0) {
-      const execOp = lab.operators.find(item => item.executable) ?? lab.operators[0]
+      const execOp = lab.operators.find(item => item.code === 'sparse-gemm') ?? lab.operators.find(item => item.executable) ?? lab.operators[0]
       setOperatorId(execOp.id)
     }
   }, [operatorId, lab.operators, initialOperatorName, onClearInitial])
@@ -501,13 +507,12 @@ export function LiveWorkspace({
       event.target.value = ''
     }}/>
 
-    {lab.operatorsError && <p role="alert">Operator catalogue error: {lab.operatorsError}</p>}
     {lab.error && <p role="alert">{lab.error}</p>}
     {uploadError && <p role="alert">{uploadError}</p>}
 
     <div className="operator-layout">
       <div className="editor-column">
-        <div className="panel editor-panel">
+        <div className="panel editor-panel" data-tour="code-editor">
           <div className="editor-toolbar">
             <div className="editor-file">
               <FileCode2 size={15}/>
@@ -574,16 +579,17 @@ export function LiveWorkspace({
         </div>
       </div>
 
-      <aside className="config-column">
+      <aside className="config-column" data-tour="operator-config">
         <section className="panel config-panel">
           <div className="config-heading">
             <div><div className="section-kicker">01 / OPERATOR</div><h2>Workload &amp; kernel</h2></div>
           </div>
           <label className="field-label" htmlFor="ws-project">Project</label>
           <select id="ws-project" className="form-select" value={projectId} onChange={event => setProjectId(event.target.value)}>
-            {lab.projects.length === 0 && <option value="">Create a project first</option>}
-            {lab.projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+            {!projectId && <option value="">Create a project first</option>}
+            {lab.projects.filter(project => project.status === 'active').map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
           </select>
+          <button className="button button-quiet" onClick={() => go('Projects')}><Plus size={14}/> Manage or create projects</button>
 
           <label className="field-label" htmlFor="ws-operator">Operator</label>
           <select id="ws-operator" className="form-select" disabled={lab.operatorsLoading} value={operatorId} onChange={event => {
@@ -776,7 +782,7 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
     try { await navigator.clipboard.writeText(text) } catch { /* ignore */ }
   }
 
-  return <>
+  return <div data-tour="candidate-comparison">
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / REVIEW</div><h1>Optimization review</h1><p>Approval authorizes execution; it does not establish correctness. Changing the candidate requires re-approval.</p></div>
       <div className="heading-actions">
@@ -796,7 +802,6 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
       </section>
     )}
 
-    {/* Nucleus Sampling multi-candidate batch panel (W-01) */}
     <NucleusBatchPanel lab={lab} />
 
     {/* D & E. Human approval callout & status */}
@@ -868,7 +873,7 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
         <div className="change-stat"><span className="unchanged-box">~</span><span>Candidate version: {lab.suggestion?.source_id.slice(0, 12) ?? 'none'}</span></div>
       </section>
     </div>
-  </>
+  </div>
 }
 
 export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
@@ -946,7 +951,7 @@ export function LiveVerification({ lab, go }: { lab: Lab; go: Go }) {
     ? outputCase.candidate_output_preview as Array<Array<number | null>>
     : []
   const outputMeta = outputCase?.candidate_output as { shape?: number[]; dtype?: string; nbytes?: number } | undefined
-  return <>
+  return <div data-tour="numerical-verification">
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>VALIDATE / VERIFICATION CENTER</div><h1>Verification center</h1><p>Pass requires the numerical comparison against SciPy CSR. A finished process is not enough.</p></div>
       {verification && (
@@ -1012,7 +1017,7 @@ export function LiveVerification({ lab, go }: { lab: Lab; go: Go }) {
         </div>
       </section>
     </>}
-  </>
+  </div>
 }
 
 export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
@@ -1041,7 +1046,7 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
   const basePct = Math.max(12, Math.round((baseVal / maxVal) * 100))
   const candPct = Math.max(12, Math.round((candVal / maxVal) * 100))
 
-  return <>
+  return <div data-tour="benchmark-results">
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>VALIDATE / BENCHMARK LAB</div><h1>Performance benchmarks</h1><p>Speedup is shown only when verification passed. Samples are the recorded medians on CPU.</p></div>
       <div className="heading-actions">
@@ -1260,7 +1265,7 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
         </div>
       )}
     </section>
-  </>
+  </div>
 }
 
 export function LiveHistory({ lab, go }: { lab: Lab; go: Go }) {
@@ -1329,7 +1334,15 @@ export function LiveHistory({ lab, go }: { lab: Lab; go: Go }) {
   </>
 }
 
-export function LiveSettings({ lab }: { lab: Lab }) {
+export function LiveSettings({
+  lab,
+  onRestartTour,
+  tourStatus,
+}: {
+  lab: Lab
+  onRestartTour?: () => void
+  tourStatus?: OnboardingTourStatus | null
+}) {
   const settings = lab.settings
   const [name, setName] = useState(settings?.display_name ?? '')
   const [timezone, setTimezone] = useState<SettingsTimezone>(settings?.timezone ?? 'UTC')
@@ -1414,5 +1427,35 @@ export function LiveSettings({ lab }: { lab: Lab }) {
         Update password
       </button>
     </form>
+
+    {onRestartTour && (
+      <section className="panel settings-panel" style={{ marginTop: 16 }}>
+        <div className="section-kicker">ONBOARDING</div>
+        <h2 style={{ margin: '6px 0 4px' }}>Product tour</h2>
+        <div className="onboarding-settings-row">
+          <div className="onboarding-settings-copy">
+            <b>
+              Status:{' '}
+              {tourStatus === 'completed'
+                ? 'Completed'
+                : tourStatus === 'dismissed'
+                  ? 'Skipped'
+                  : 'Not completed'}
+              {lab.isDemoMode ? ' (Local demo)' : ''}
+            </b>
+            <span>
+              Walk through Operator Workspace, Agnes AI Analysis, Candidate Comparison, Numerical Verification, and Benchmark Results without executing code or modifying approvals.
+            </span>
+          </div>
+          <button
+            className="button button-secondary"
+            type="button"
+            onClick={onRestartTour}
+          >
+            <RotateCcw size={14} /> Restart product tour
+          </button>
+        </div>
+      </section>
+    )}
   </>
 }

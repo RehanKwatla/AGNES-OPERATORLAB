@@ -67,7 +67,8 @@ export type Source = { id: string; role: string; filename: string; content: stri
 export type Experiment = { id: string; project_id: string; operator_id: string; operator_name: string; name: string; status: string; rows: number; cols: number; inner_dim: number; density: number | null; seed: number; atol: number; sources: Source[] }
 export type HistoryItem = { experiment_id: string; name: string; project_name: string; operator_name: string; status: string; run_id: string | null; run_status: string | null; verification_status: string | null; speedup: number | null; updated_at: string }
 export type ActivityItem = { id: string; title: string; detail: string; created_at: string }
-export type Settings = { email: string; display_name: string; role: string; timezone: 'Asia/Kolkata' | 'UTC' | 'America/Los_Angeles'; default_language: string; default_objective: string; default_atol: number; require_verification: boolean; reduced_motion: boolean }
+export type OnboardingTourStatus = 'pending' | 'completed' | 'dismissed'
+export type Settings = { user_id?: string; email: string; display_name: string; role: string; timezone: 'Asia/Kolkata' | 'UTC' | 'America/Los_Angeles'; default_language: string; default_objective: string; default_atol: number; require_verification: boolean; reduced_motion: boolean; onboarding_tour_status?: OnboardingTourStatus }
 export type Finding = { severity: string; title: string; evidence: string; action: string; measured: boolean }
 export type Analysis = { summary: string; findings: Finding[]; model: string; prompt_version: string; prompt_tokens: number | null; completion_tokens: number | null; duration_ms: number; retry_count: number }
 export type RunSummary = { id: string; experiment_id: string; status: string; error_code: string | null; error_message: string | null; started_at: string | null; finished_at: string | null; created_at: string }
@@ -226,9 +227,9 @@ export const api = {
       sandbox_bwrap_available?: boolean
       sandbox_isolation_verified?: boolean
     }>('/api/v1/health'),
-  register: (body: { email: string; password: string; display_name: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/register', { method: 'POST', body }),
-  login: (body: { email: string; password: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/login', { method: 'POST', body }),
-  me: (token: string) => request<{ display_name: string; email: string; workspace_id: string }>('/api/v1/auth/me', { token }),
+  register: (body: { email: string; password: string; display_name: string }) => request<{ access_token: string; user: { id?: string; display_name: string; email: string } }>('/api/v1/auth/register', { method: 'POST', body }),
+  login: (body: { email: string; password: string }) => request<{ access_token: string; user: { id?: string; display_name: string; email: string } }>('/api/v1/auth/login', { method: 'POST', body }),
+  me: (token: string) => request<{ id?: string; display_name: string; email: string; workspace_id: string }>('/api/v1/auth/me', { token }),
   changePassword: (token: string, current_password: string, new_password: string) => request<{ status: string }>('/api/v1/auth/password', { method: 'PATCH', token, body: { current_password, new_password } }),
   operators: () => request<{ items: Operator[] }>('/api/v1/operators?limit=100'),
   projects: (token: string) => request<{ items: Project[] }>('/api/v1/projects?limit=100', { token }),

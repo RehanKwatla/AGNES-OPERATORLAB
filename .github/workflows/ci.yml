@@ -53,3 +53,18 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run build
       - run: npm audit --audit-level=high
+
+  vscode-extension:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: vscode-operatorlab
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: vscode-operatorlab/package-lock.json
+      - run: npm ci
+      - run: npm test

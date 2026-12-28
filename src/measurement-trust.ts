@@ -19,9 +19,7 @@ export interface BenchmarkTrustInput {
   runStatus?: string | null
   verificationStatus?: string | null
   measurementVerified?: boolean | null
-  /** Primary backend field emitted by p1-3-trusted-measurement (b2492fc). */
   measurementStatus?: string | null
-  /** Legacy alias kept for backwards compatibility; fails closed on disagreement. */
   measurementTrustState?: string | null
   measurementMethod?: string | null
   cases?: Array<Record<string, unknown>> | null
@@ -42,24 +40,15 @@ export function deriveMeasurementTrustState(input: BenchmarkTrustInput): Measure
     return 'MEASUREMENT_PENDING'
   }
 
-  const explicitStatus =
-    typeof input.measurementStatus === 'string' &&
-    VALID_TRUST_STATES.has(input.measurementStatus as MeasurementTrustState)
-      ? (input.measurementStatus as MeasurementTrustState)
-      : null
-  const explicitLegacy =
-    typeof input.measurementTrustState === 'string' &&
-    VALID_TRUST_STATES.has(input.measurementTrustState as MeasurementTrustState)
-      ? (input.measurementTrustState as MeasurementTrustState)
-      : null
-
-  if (explicitStatus && explicitLegacy && explicitStatus !== explicitLegacy) {
-    // Conflicting explicit trust labels fail closed.
-    return 'MEASUREMENT_FAILED'
-  }
-
-  const explicit = explicitStatus ?? explicitLegacy
-  if (explicit) {
+  const canonical = input.measurementStatus
+  const legacy = input.measurementTrustState
+  if (canonical != null && legacy != null && canonical !== legacy) return 'MEASUREMENT_FAILED'
+  const explicitValue = canonical ?? legacy
+  if (
+    typeof explicitValue === 'string' &&
+    VALID_TRUST_STATES.has(explicitValue as MeasurementTrustState)
+  ) {
+    const explicit = explicitValue as MeasurementTrustState
     if (explicit === 'MEASUREMENT_VERIFIED') {
       // Never honor an explicit verified label if verification failed or provenance flag contradicts it.
       if (verificationStatus !== 'pass' || input.measurementVerified === false) {

@@ -19,4 +19,5 @@ class UserSettings(Base):
     default_atol: Mapped[float] = mapped_column(Float, default=1e-6)
     require_verification: Mapped[bool] = mapped_column(Boolean, default=True)
     reduced_motion: Mapped[bool] = mapped_column(Boolean, default=False)
+    onboarding_tour_status: Mapped[str] = mapped_column(String(32), default="pending")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

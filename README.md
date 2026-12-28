@@ -2,34 +2,19 @@
 
 # AGNES OperatorLab
 
-**Evidence-First Sparse Kernel Verification, Benchmarking And AI Optimization Platform**  
-*Unifying Isolated Subprocess Execution, SciPy Numerical Verification, Performance Telemetry, and Server-Side Agnes AI Review*
+**Correctness-first numerical kernel optimization, verification, and benchmarking workbench with Agnes AI and MCP.**
 
-![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.14-3776AB?style=flat-square&logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.166+-009688?style=flat-square&logo=fastapi&logoColor=white)
-![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
-![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?style=flat-square&logo=typescript&logoColor=white)
-![Vite](https://img.shields.io/badge/Vite-8-646CFF?style=flat-square&logo=vite&logoColor=white)
-![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.1+-D71F00?style=flat-square&logo=sqlalchemy&logoColor=white)
-![Alembic](https://img.shields.io/badge/Alembic-1.20+-FF6F00?style=flat-square)
+*Source code → Agnes AI analysis → Multi-candidate generation → AST diversity → Human approval → Isolated execution → Numerical verification → Statistical benchmarking.*
+
+![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.166.0-009688?style=flat-square&logo=fastapi&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP_SDK-2.4.0-6E56CF?style=flat-square)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)
-![Redis](https://img.shields.io/badge/Redis-RQ%20Queue-DC382D?style=flat-square&logo=redis&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis&logoColor=white)
+![React](https://img.shields.io/badge/React-Vite-61DAFB?style=flat-square&logo=react&logoColor=black)
+![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
 
-[Architecture](#system-architecture) • [Pipeline](#core-pipeline--verification-architecture) • [Capabilities](#key-capabilities) • [Operator Catalog](#operator-catalog) • [Workspaces](#workspaces--screens) • [Getting Started](#getting-started) • [API Contract](#api-endpoints-reference) • [Security](#security--sandbox-isolation)
-
-</div>
-
----
-
-## Demo
-
-<div align="center">
-
-<video src="./Agnes.mp4" controls playsinline width="100%">
-  <a href="./Agnes.mp4">Watch AGNES OperatorLab Demo (Agnes.mp4)</a>
-</video>
-
-*If your Markdown viewer does not render inline video, [download/watch `Agnes.mp4`](./Agnes.mp4).*
+[Architecture](#system-architecture) • [Pipeline](#core-pipeline--key-capabilities) • [Operators](#domain-reference-tables) • [MCP Integration](#mcp-integration) • [Getting Started](#getting-started--verification) • [API](#api-endpoints-reference) • [Security](#security--limitations)
 
 </div>
 
@@ -37,260 +22,185 @@
 
 ## Executive Summary
 
-Optimizing numerical kernels and sparse linear algebra operators introduces a critical reliability gap when AI-generated code is evaluated on runtime alone:
+Optimizing numerical kernels with AI coding assistants often fails silently:
 
-- **Unverified Speedups:** A candidate kernel that returns zeros, wrong shapes, `NaN` values, or violates numerical tolerance can execute faster than a baseline while producing completely invalid results.
-- **Unsafe Code Execution & Secret Exposure:** Running untrusted candidate kernels in-process or exposing LLM API keys (`AGNES_API_KEY`) to the browser creates severe security and data-exfiltration risks.
+- Generated implementations can return wrong numerical results while claiming impressive speedups.
+- Benchmarks mix import, warm-up, and execution timings without reproducible seeds or tolerance checks.
+- AI agents can attempt to self-approve and execute unreviewed code without human consent.
+- Results are disconnected across the web app, VS Code editor, and external AI coding agents.
 
-**AGNES OperatorLab** eliminates this gap. It is an evidence-first, deterministic operator benchmarking and AI optimization platform that pairs isolated `python -I` subprocess execution with **SciPy CSR reference verification**, **multi-pattern numerical test suites**, **median/p95 runtime & peak memory telemetry**, and **server-side Agnes AI static analysis & optimization suggestions**. A candidate that fails numerical verification never publishes a speedup.
+**AGNES OperatorLab** solves these deterministically using a single FastAPI backend shared across the React web app, VS Code extension (`v1.2.3`), and official **Model Context Protocol (MCP)** server (`32` tools):
+
+- Every candidate executes in an isolated subprocess sandbox and is compared against a trusted NumPy/SciPy reference oracle (`max_abs_error <= atol`).
+- **Speedup is withheld (`null`)** unless verification passes and execution succeeds.
+- Human approval is bound server-side to the authenticated user, experiment, exact `candidate_sha256`, and `workload_snapshot`; MCP agents cannot self-approve.
 
 ---
 
 ## System Architecture
 
-OperatorLab is built around a multi-stage pipeline where candidate kernels are authored or suggested by Agnes AI, executed inside a stripped-environment subprocess sandbox, verified against trusted SciPy references across sparse matrix patterns, and persisted in PostgreSQL with full auditability.
-
+```text
+  React Web App (Vercel)     VS Code Extension (v1.2.3)     MCP Clients (stdio / HTTP)
+            │                           │                              │
+            └───────────────────────────┼──────────────────────────────┘
+                                        ▼
+                      FastAPI Backend (/api/v1/* & /mcp/)
+                  JWT Auth • Ownership Checks • Rate Limiting
+                       │                │                │
+                       ▼                ▼                ▼
+              Agnes AI Layer    PostgreSQL 16     Isolated Sandbox Runner
+            (agnes-2.5-flash)    + Redis 7      python -I • rlimit • oracle
 ```
-┌──────────────────────────────────────────────────────────────────────┐
-│                      Vite + React 19 Client                          │
-│  ──────────────────────────────────────────────────────────────────  │
-│  • Landing, Dashboard, Projects, Operator Workspace, Live Analysis   │
-│  • Line-Level Diff Review (Approve/Reject), Execution & Verification │
-│  • Proxies /api/* to FastAPI (Zero Agnes API keys in browser)        │
-└──────────────────────────────────┬───────────────────────────────────┘
-                                   │
-                                   ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│                   FastAPI Backend & RQ Job Queue                     │
-│  ──────────────────────────────────────────────────────────────────  │
-│  • HS256 JWT Auth (bcrypt) & Workspace-Scoped Ownership Isolation    │
-│  • Server-Side Agnes AI Client (Static Analysis & Kernel Suggestions)│
-│  • PostgreSQL + SQLAlchemy 2.1 (Migrations via Alembic 1.20)         │
-└──────────────────────────────────┬───────────────────────────────────┘
-                                   │
-                                   ▼
-┌──────────────────────────────────────────────────────────────────────┐
-│                Restricted Subprocess Runner (python -I)              │
-│  ──────────────────────────────────────────────────────────────────  │
-│  • Stripped Env, Private Temp Dir, Wall-Clock & CPU Time Caps        │
-│  • macOS sandbox-exec (Denies Network & .env Reads)                  │
-│  • 32 MB Output File Cap, No In-Process exec()                       │
-└──────────────────────────────────┬───────────────────────────────────┘
-                                   │
-         ┌─────────────────────────┼─────────────────────────┐
-         ▼                         ▼                         ▼
-┌─────────────────────┐ ┌─────────────────────┐ ┌─────────────────────┐
-│ Numerical Verifier  │ │ Benchmark Telemetry │ │ Benchmark Compare   │
-│ ─────────────────── │ │ ─────────────────── │ │ ─────────────────── │
-│ SciPy CSR Reference │ │ Warmup + Timed Runs │ │ Side-by-Side Runs   │
-│ Pattern Suite + Tol │ │ Median/P95 & Memory │ │ Speedup Gated on    │
-│ abs(c-r) <= atol    │ │ Seed Reproducibility│ │ Numerical PASS      │
-└─────────────────────┘ └─────────────────────┘ └─────────────────────┘
+
+```mermaid
+flowchart LR
+    Agent["MCP Client (Claude Code / Cursor / VS Code / Inspector)"]
+    Stdio["stdio: python -m app.mcp_server"]
+    Http["Streamable HTTP: /mcp/ (Bearer JWT)"]
+    API["FastAPI Backend (/api/v1/*)"]
+    Agnes["Agnes AI (agnes-2.5-flash)"]
+    Runner["Isolated Subprocess Sandbox + NumPy/SciPy Oracle"]
+    Store["PostgreSQL 16 + Redis 7"]
+
+    Agent -->|local| Stdio --> API
+    Agent -->|remote HTTPS| Http --> API
+    API --> Agnes
+    API --> Runner
+    API --> Store
 ```
 
 ---
 
-## Core Pipeline & Verification Architecture
+## Core Pipeline & Key Capabilities
 
-### 1. Isolated Subprocess Execution (`backend/app/engine/sandbox.py` & `runner.py`)
-- **Zero In-Process `exec()`:** Candidate and baseline Python kernels execute in a separate `python -I` child process with a stripped environment and isolated temporary working directory.
-- **Resource & OS Guardrails:** Enforces wall-clock timeout with process-group kill, CPU-time limits, and a 32 MB output-file limit. On macOS, `sandbox-exec` denies outbound network connections and `.env` file reads.
-- **Deterministic Seeding:** Inputs are generated from explicit experiment seeds so every run and rerun reproduces identical matrices and measured errors.
-
-### 2. Numerical Verification Engine (`backend/app/engine/verification/`)
-- **Trusted Reference:** Sparse matrix multiplication (`sparse-gemm`) is verified against **SciPy CSR multiplication**.
-- **Strict Tolerance Rule:** Evaluates `abs(candidate - reference) <= atol + rtol * abs(reference)` (with `rtol = 0` for API runs) across required sparse matrix patterns.
-- **Fail-Closed Semantics:** `NaN` outputs, shape mismatches, timeouts, and tolerance breaches fail verification cleanly without fabricating error magnitudes or publishing speedups (`speedup` remains `null` unless verification passes).
-
-### 3. Benchmark Telemetry (`backend/app/engine/benchmarking/`)
-- **Measured Execution:** Captures warmup runs, timed sample iterations, median/p95 runtime (`ms`), and peak memory (`tracemalloc`).
-- **Side-by-Side Comparison:** `GET /api/v1/benchmarks/compare?left=&right=` compares verified runs while ensuring failed verifications are never reported as successful optimizations.
-
-### 4. Server-Side Agnes AI Integration (`backend/app/ai/`)
-- **Key Isolation:** `AGNES_API_KEY` stays strictly on the FastAPI server (`agnes-2.5-flash` when configured) and is never sent to candidate worker environments, frontend bundles, or API responses.
-- **5-Section Analysis & Line-Level Diff Review:** Produces static review findings and suggested candidate kernels paired with human-in-the-loop approval/rejection (`POST /api/v1/sources/{id}/review`). Approval records reviewer identity and does **not** bypass numerical verification.
+1. **Source Capture & Experiment Configuration** — Capture Python numerical functions from the web app, VS Code (`AGNES: Analyze Selected Code`), or MCP (`create_experiment`) with deterministic dimensions, density, seed, and `atol`.
+2. **Agnes AI Bottleneck Analysis (`agnes-2.5-flash`)** — Server-side analysis produces structured findings clearly labeled as hypotheses (`measured: false`), keeping `AGNES_API_KEY` off clients.
+3. **Multi-Candidate Generation & AST Diversity** — Generate single suggestions or Nucleus Sampling (`Top-p`) 5-candidate batches with AST deduplication, Jaccard similarity, diversity scoring, and strategy classification.
+4. **Human-in-the-Loop Approval Gate** — Review diffs in the native VS Code diff editor or Web UI. Approvals bind to `user_id`, `candidate_sha256`, and `workload_snapshot`; editing the candidate or workload invalidates approval.
+5. **Isolated Execution, Verification & Benchmarking** — Executes reference, baseline, and candidate in separate `python -I` subprocesses. Imports, double-run determinism checks, and warm-up runs are excluded from `time.perf_counter()` measurements. Speedup is returned only when `max_abs_error <= atol`.
 
 ---
 
-## Key Capabilities
+## Domain Reference Tables
 
-- **15-Operator Catalog with Honest Execution Boundaries:** Displays all 15 operator entries. `sparse-gemm`, `blocked-gemm`, `dot-product`, and `layer-normalization` execute against a trusted reference. The other 11 return a structured non-executable error rather than falling through to an unrelated kernel.
-- **Zero-Fake-Metrics Guarantee:** All dashboard KPIs, verification tables, benchmark bars, and experiment histories reflect persisted database records from real runs.
-- **Formula-Injection-Safe CSV Export:** `GET /api/v1/history.csv` prefixes cells starting with `=`, `+`, `-`, or `@` with a single quote.
-- **Input Bounds Enforcement:** Rejects matrix dimensions outside `1..512`, density outside `(0, 1]`, or source uploads exceeding `200,000` characters.
-- **Demo Mode & Persistent Sessions:** Includes seeded baseline experiments and a one-click demo login flow alongside standard JWT authentication.
+### Executable vs. Catalog Operators
 
----
+| Operator Code | Entry Point / Oracle | Status |
+|---|---|---|
+| `sparse-gemm` | `sparse_gemm` — `scipy.sparse.csr_matrix` multiplication | Executable |
+| `blocked-gemm` | `dense_gemm` — dense NumPy matrix multiplication | Executable |
+| `dot-product` | `dot_product` — `numpy.dot` | Executable |
+| `layer-normalization` | `layer_norm` — NumPy mean/variance normalization | Executable |
+| `tree-reduction` | `tree_reduction` — `numpy.sum` | Executable |
+| `prefix-scan` | `prefix_scan` — `numpy.cumsum` | Executable |
+| `radix-4-fft` | `radix4_fft` — `numpy.fft.fft` | Executable |
+| `fir-convolution` | `fir_convolution` — `numpy.convolve(..., mode="same")` | Executable |
+| `finite-difference` | `finite_difference` — central finite difference | Executable |
+| Remaining catalog entries | See `list_operators` MCP tool | Catalog-only |
 
-## Operator Catalog
+### MCP Integration
 
-| Group | Operators | Execution Status |
-| :--- | :--- | :--- |
-| **Matrix** | `Sparse GEMM` (`sparse-gemm`) | **Executable** (SciPy CSR reference + pattern suite) |
-| **Matrix** | `Blocked GEMM` (`blocked-gemm`) | **Executable** (NumPy matmul reference) |
-| **Matrix** | Batched GEMM | Catalog entry (structured non-executable response) |
-| **Neural** | `Layer normalization` (`layer-normalization`) | **Executable** (NumPy mean and population variance, epsilon 1e-5, length is `rows`) |
-| **Neural** | Tiled Attention, Flash Attention | Catalog entry (structured non-executable response) |
-| **Signal** | Radix-4 FFT, 2D FFT, FIR Convolution | Catalog entry (structured non-executable response) |
-| **Vector** | `Dot product` (`dot-product`) | **Executable** (NumPy dot reference, length is `rows`) |
-| **Vector** | Tree Reduction, Prefix Scan | Catalog entry (structured non-executable response) |
-| **Stencil** | Stencil 3D, Finite Difference, Laplacian 3D | Catalog entry (structured non-executable response) |
-
----
-
-## Workspaces & Screens
-
-- **Landing Page:** Interactive orbital workflow visualizer, 15-operator catalog filter, and direct prompt handoff into the Operator Workspace.
-- **Dashboard & Projects:** Real-time project/experiment counts, throughput charts, and project CRUD management.
-- **Operator Workspace:** Configure matrix dimensions (`1..512`), density, dtype (`float64`), absolute tolerance (`atol`), and edit/upload Python candidate kernels.
-- **AI Analysis & Optimization Review:** Request server-side Agnes static analysis, inspect red/yellow line-level diffs, and approve or reject candidate suggestions.
-- **Execution Monitor, Verification Center & Benchmark Lab:** Track live run status (`queued` → `running` → `succeeded`/`failed`), inspect per-pattern absolute error against `atol`, and compare runtime/memory speedups.
-- **Experiment History & Settings:** Filterable run history with safe CSV export and workspace/profile configuration.
+- **SDK:** Official Python `mcp 2.4.0` (`MCPServer("AGNES OperatorLab")`)
+- **Transports:** Local `stdio` (`python -m app.mcp_server`) and authenticated Streamable HTTP (`/mcp/`)
+- **Registered Tools:** **32 tools** — see [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md) and [docs/MCP_SETUP.md](docs/MCP_SETUP.md)
+- **Registry Metadata:** [server.json](server.json)
+- **Client Configs:** [claude-code.mcp.json](docs/mcp-clients/claude-code.mcp.json), [claude-desktop.mcp.json](docs/mcp-clients/claude-desktop.mcp.json), [cursor.mcp.json](docs/mcp-clients/cursor.mcp.json), [vscode-copilot.mcp.json](docs/mcp-clients/vscode-copilot.mcp.json), [remote-http.mcp.json](docs/mcp-clients/remote-http.mcp.json)
 
 ---
 
-## Repository Structure
+## Workspaces & Repository Structure
 
 ```text
-AGNES-OPERATORLAB/
-├── .github/workflows/ci.yml        # Automated CI pipeline
-├── backend/
-│   ├── alembic.ini                 # Alembic migration configuration
-│   ├── docker-compose.yml          # PostgreSQL 16 + Redis + Backend services
-│   ├── Dockerfile                  # Backend container image
-│   ├── pytest.ini                  # Pytest configuration
-│   ├── requirements.txt            # Python dependencies (FastAPI, SciPy, SQLAlchemy, RQ)
-│   ├── migrations/                 # Alembic migration versions
+.
+├── backend/                  # FastAPI API, SQLAlchemy models, Alembic, Agnes AI, sandbox, MCP server
 │   ├── app/
-│   │   ├── ai/                     # Server-side Agnes AI client & prompts
-│   │   ├── api/router.py           # REST API v1 routes (/api/v1/*)
-│   │   ├── core/                   # Auth, JWT, security, rate limiting
-│   │   ├── engine/
-│   │   │   ├── benchmarking/       # Timer, memory, and statistical aggregation
-│   │   │   ├── operators/          # Operator registry, sparse_matmul, dense_matmul
-│   │   │   ├── verification/       # SciPy comparator, tolerance & pattern test cases
-│   │   │   ├── runner.py           # Subprocess execution orchestrator
-│   │   │   └── sandbox.py          # python -I & macOS sandbox-exec isolation
-│   │   ├── models/                 # SQLAlchemy 2.1 ORM models
-│   │   ├── repositories/           # Bound-parameter database queries
-│   │   ├── schemas/                # Pydantic v2 request/response schemas
-│   │   ├── services/               # Identity, runs, and history services
-│   │   ├── workers/                # Redis + RQ background job workers
-│   │   ├── main.py                 # FastAPI application entrypoint
-│   │   └── seed.py                 # Deterministic demo dataset seeder
-│   └── tests/                      # Pytest suite (test_engine, test_api, test_agnes)
-├── docs/
-│   ├── API.md                      # REST API contract
-│   ├── ARCHITECTURE.md             # System architecture & audit notes
-│   ├── BENCHMARK_METHODOLOGY.md    # Timing, memory, and verification rules
-│   ├── DATABASE_SCHEMA.md          # PostgreSQL schema documentation
-│   ├── SECURITY.md                 # Threat model & sandbox guarantees
-│   └── SETUP.md                    # Detailed local & Docker setup
-├── public/                         # Favicon & Geist Pixel font assets
-├── src/                            # Vite + React 19 + TypeScript frontend
-│   ├── api/client.ts               # Typed API client
-│   ├── hooks/useLab.ts             # Workspace, auth, and experiment state hook
-│   ├── App.tsx                     # Application views & routing
-│   ├── PixelField.tsx              # Hero pixel-field background
-│   └── live-panels.tsx             # Live analysis & optimization review panels
-├── render.yaml                     # Render deployment blueprint
-├── package.json                    # Frontend scripts (dev, build, typecheck)
-└── README.md
+│   │   ├── api/router.py     # REST endpoints (/api/v1/*)
+│   │   ├── ai/               # Agnes analyzer & optimizer
+│   │   ├── engine/           # Operators, runner, sandbox, comparator, benchmarking
+│   │   ├── services/         # Identity, runs, history, intelligence
+│   │   ├── main.py           # FastAPI app + /mcp Streamable HTTP auth middleware
+│   │   └── mcp_server.py     # 32 MCP tools + ui://operatorlab/workbench.html resource
+│   ├── tests/                # Backend pytest suite (incl. test_mcp.py)
+│   ├── docker-compose.yml    # Local PostgreSQL 16 + Redis 7 + API/worker
+│   └── Dockerfile            # Production container image
+├── src/                      # React + Vite frontend
+├── vscode-operatorlab/       # VS Code extension v1.2.3 (4-stage scientific sidebar)
+├── plugin/                   # Antigravity plugin metadata & skill
+├── docs/                     # Architecture, setup, deployment, MCP guides & client configs
+├── .github/workflows/ci.yml  # Backend, frontend, and VS Code extension CI
+├── render.yaml               # Render Blueprint deployment config
+├── server.json               # MCP Registry metadata
+├── SECURITY.md               # Security policy & isolation disclosure
+├── CONTRIBUTING.md           # Contribution guide
+└── CHANGELOG.md              # Release notes
 ```
 
 ---
 
-## Getting Started
+## Getting Started & Verification
 
 ### Prerequisites
-- **Python:** 3.11+
-- **Node.js:** v20+ and `npm`
-- **Docker:** For PostgreSQL and Redis (or local instances)
+- Python 3.12+
+- Node.js 22+
+- Docker (for local PostgreSQL 16 & Redis 7)
 
-### 1. Backend Setup
-
-```sh
+### Backend Setup
+```bash
 cd backend
 docker compose up -d postgres redis
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-cp .env.example .env
-.venv/bin/alembic upgrade head
-.venv/bin/python -m app.seed
-.venv/bin/uvicorn app.main:app --reload --port 8000
+cp .env.example .env   # Configure DATABASE_URL, REDIS_URL, JWT_SECRET, AGNES_API_KEY
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --env-file .env
 ```
 
-Backend API will be available at `http://localhost:8000` (Swagger docs at `http://localhost:8000/docs`).
-
-### 2. Frontend Setup
-
-In a separate terminal from the repository root:
-
-```sh
-npm install
-npm run dev
+### Frontend & VS Code Extension Setup
+```bash
+npm ci && npm run dev
+cd vscode-operatorlab && npm ci && npm test
 ```
 
-The Vite dev server runs at `http://localhost:5173` and proxies `/api` to `http://localhost:8000`.
+### Verification Commands
+```bash
+# Backend tests (72 tests incl. MCP)
+cd backend && .venv/bin/pytest -q
 
----
+# Frontend typecheck & production build
+npx tsc --noEmit && npm run build
 
-## Verification & Testing Suite
+# VS Code extension tests
+cd vscode-operatorlab && npm test
 
-```sh
-# 1. Run Backend Pytest Suite (Engine, Sandbox, Agnes Client, API)
-cd backend
-docker compose up -d postgres redis
-.venv/bin/python -m pytest -v
-
-# 2. Frontend TypeScript Check & Production Build
-cd ..
-npm run typecheck
-npm run build
+# MCP Inspector CLI protocol check
+cd backend && npx -y @modelcontextprotocol/inspector --cli .venv/bin/python -m app.mcp_server --method tools/list
 ```
-
-The test suite includes both a valid SciPy-matching sparse multiply and a zero-returning candidate that finishes execution and **fails verification**, confirming that execution completion never implies numerical correctness.
 
 ---
 
 ## API Endpoints Reference
 
-Base path: `/api/v1`. Authenticated routes require `Authorization: Bearer <token>`. Full specification in [docs/API.md](docs/API.md).
-
 | Method | Endpoint | Auth | Purpose |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/health` | No | Database `SELECT 1` and Redis ping (`503` if either fails) |
-| `POST` | `/auth/register` | No | Create user, workspace, and default settings |
-| `POST` | `/auth/login` | No | Issue HS256 JWT (rate-limited per client IP) |
-| `GET` | `/auth/me` | Yes | Return current user and workspace |
-| `GET` | `/operators` | No | List 15 catalog operators (`sparse-gemm`, `blocked-gemm`, `dot-product`, and `layer-normalization` executable) |
-| `GET` | `/operators/{id}` | No | Read single operator definition |
-| `GET, POST` | `/projects` | Yes | List and create projects |
-| `GET, PATCH, DELETE` | `/projects/{id}` | Yes | Read, update, or delete a project |
-| `GET, POST` | `/experiments` | Yes | List and create experiments |
-| `GET, DELETE` | `/experiments/{id}` | Yes | Read or delete an experiment |
-| `POST` | `/experiments/{id}/candidate` | Yes | Store an editor candidate (does not verify) |
-| `GET, POST` | `/experiments/{id}/analysis` | Yes | Read stored analysis or request server-side Agnes static review (fails closed if unconfigured) |
-| `POST` | `/experiments/{id}/suggestions` | Yes | Store an Agnes candidate while preserving baseline |
-| `POST` | `/sources/{id}/review` | Yes | Approve or reject a suggestion (records reviewer identity) |
-| `POST` | `/runs` | Yes | Queue/execute experiment in isolated subprocess |
-| `POST` | `/runs/{id}/rerun` | Yes | Re-queue run with identical experiment seed and sources |
-| `GET` | `/runs/{id}` | Yes | Fetch run record |
-| `GET` | `/runs/{id}/status` | Yes | Poll run state (`queued`, `running`, `succeeded`, `failed`) |
-| `GET` | `/runs/{id}/results` | Yes | Fetch verification & benchmark (`speedup` is `null` if failed) |
-| `GET` | `/benchmarks/compare` | Yes | Side-by-side run comparison (`?left=&right=`) |
-| `POST` | `/experiments/{id}/scaling-sweep` | Yes | Run multi-size subprocess scaling sweep (`64 → 512`) |
-| `GET` | `/history` | Yes | Experiments with latest run summary |
-| `GET` | `/history.csv` | Yes | Formula-injection-safe CSV export |
-| `GET` | `/activity` | Yes | Activity feed for signed-in user |
-| `GET, PATCH` | `/settings` | Yes | Profile and workspace defaults |
+|---|---|---|---|
+| `GET` | `/api/v1/health` | Public | Backend, Agnes config, and worker mode status |
+| `POST` | `/api/v1/auth/register`, `/api/v1/auth/login` | Public | Account creation & JWT issuance |
+| `GET` | `/api/v1/operators` | Public | Operator catalog and executable status |
+| `GET/POST` | `/api/v1/projects` | JWT | Project management |
+| `GET/POST` | `/api/v1/experiments` | JWT | Experiment CRUD & workload configuration |
+| `POST` | `/api/v1/experiments/{id}/analysis` | JWT | Agnes AI bottleneck analysis |
+| `POST` | `/api/v1/experiments/{id}/suggestions` | JWT | Generate optimization candidate |
+| `POST` | `/api/v1/experiments/{id}/candidate` | JWT | Submit candidate source |
+| `POST` | `/api/v1/experiments/{id}/candidates/generate` | JWT | Multi-candidate Nucleus Sampling batch |
+| `GET/POST` | `/api/v1/sources/{id}/review` | JWT | Read bound approval status / record human review |
+| `POST` | `/api/v1/runs` | JWT | Execute verification & benchmark run |
+| `GET` | `/api/v1/runs/{id}/status`, `/results` | JWT | Poll run lifecycle & retrieve results |
+| `POST` | `/api/v1/runs/{id}/cancel` | JWT | Cancel active run |
+| `GET` | `/api/v1/history`, `/api/v1/history.csv` | JWT | Experiment history & CSV export |
+| `POST/GET` | `/mcp/` | Bearer JWT | Streamable HTTP MCP server endpoint |
 
 ---
 
-## Security & Sandbox Isolation
+## Security & Limitations
 
-See [docs/SECURITY.md](docs/SECURITY.md) for the full threat model:
-
-- **Credential Protection:** `JWT_SECRET` (minimum 16 chars) and `AGNES_API_KEY` remain strictly server-side. Worker subprocesses receive a stripped environment.
-- **Process & Filesystem Isolation:** Candidate code runs via `python -I` in a private temporary directory with wall-clock/CPU timeouts and a 32 MB output cap. On macOS, `sandbox-exec` also denies network access and `.env` reads (on Linux containers, isolation relies on `python -I`, stripped environment variables, and resource limits).
-- **Ownership & Input Guards:** Cross-account resource access returns `404` rather than `403`. Queries use SQLAlchemy bound parameters, and validation errors omit submitted input values to prevent password echoing.
+- **Secrets:** Keep `AGNES_API_KEY`, `DATABASE_URL`, `REDIS_URL`, and `JWT_SECRET` strictly in server environment variables (`backend/.env` or Render dashboard). Never commit `.env` files.
+- **Sandbox scope:** The subprocess runner uses `python -I`, stripped environment variables, `RLIMIT_CPU`/`RLIMIT_FSIZE`, process-group timeout kills, and macOS `sandbox-exec` (network + secret-file deny) or Linux Python-level guards. On macOS, `RLIMIT_AS` is not enforced by the kernel; on Linux, Python-level guards are not a hard boundary against C extensions/`ctypes`. **Do not expose this runner as an unrestricted public multi-tenant execution service** without hardened container workers.
+- **License:** Distributed under the [MIT License](LICENSE).
+- See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for reporting vulnerabilities and contributing.

@@ -1,0 +1,325 @@
+/* AGNES OperatorLab — Product Onboarding Tour & Help Menu */
+
+.tour-root {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  pointer-events: none;
+}
+
+.tour-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: auto;
+  animation: tour-fade 0.16s ease-out;
+}
+
+.tour-spotlight-ring {
+  position: fixed;
+  pointer-events: none;
+  border: 2px solid var(--blue);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9), 0 0 0 5px rgba(11, 33, 226, 0.18);
+  transition: top 0.2s ease, left 0.2s ease, width 0.2s ease, height 0.2s ease;
+  z-index: 81;
+}
+
+.tour-tooltip {
+  position: fixed;
+  z-index: 82;
+  width: 352px;
+  max-width: calc(100vw - 32px);
+  background: var(--paper);
+  border: 1px solid #16191d;
+  border-top: 2px solid var(--blue);
+  padding: 15px 16px 14px;
+  color: var(--ink);
+  pointer-events: auto;
+  box-shadow: 0 10px 28px rgba(9, 10, 14, 0.18);
+  outline: none;
+  animation: tour-rise 0.18s ease-out;
+}
+
+.tour-tooltip-mobile {
+  top: auto !important;
+  left: 12px !important;
+  right: 12px !important;
+  bottom: 12px !important;
+  width: auto !important;
+  max-width: none !important;
+  max-height: 55vh;
+  overflow-y: auto;
+  padding: 14px 14px 13px;
+}
+
+.tour-tooltip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.tour-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  font: 500 9px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #6a717a;
+}
+
+.tour-pixel {
+  width: 6px;
+  height: 6px;
+  background: var(--blue);
+  flex-shrink: 0;
+}
+
+.tour-progress {
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.tour-sep {
+  color: #c7ccd2;
+}
+
+.tour-section {
+  color: #525962;
+}
+
+.tour-demo-tag {
+  padding: 1px 4px;
+  border: 1px solid #cfd4ff;
+  background: #f2f4ff;
+  color: var(--blue);
+  font: 500 8px var(--mono);
+  letter-spacing: 0.08em;
+}
+
+.tour-close {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #6a717a;
+  padding: 0;
+}
+
+.tour-close:hover {
+  border-color: #d6dae0;
+  background: #f5f6f8;
+  color: #111;
+}
+
+.tour-title {
+  margin: 0 0 6px;
+  font: 400 15px/1.3 var(--display);
+  letter-spacing: -0.025em;
+  color: #111;
+}
+
+.tour-description {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #4f5660;
+}
+
+.tour-fallback-note {
+  margin: 0 0 10px;
+  padding: 6px 8px;
+  border-left: 2px solid #d49621;
+  background: #fff9ec;
+  color: #7c560d;
+  font: 400 10px/1.4 var(--mono);
+}
+
+.tour-step-dots {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 13px;
+}
+
+.tour-dot {
+  height: 3px;
+  flex: 1;
+  background: #e3e6ea;
+  transition: background 0.16s ease;
+}
+
+.tour-dot.done {
+  background: #8e97f5;
+}
+
+.tour-dot.active {
+  background: var(--blue);
+}
+
+.tour-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 11px;
+  border-top: 1px solid #e6e8ec;
+}
+
+.tour-skip-btn {
+  border: 0;
+  background: transparent;
+  padding: 4px 2px;
+  color: #6d747d;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.tour-skip-btn:hover {
+  color: #111;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.tour-nav-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tour-btn {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 11px;
+  font-size: 11px;
+  gap: 5px;
+}
+
+/* Topbar Help dropdown menu */
+.help-menu-wrap {
+  position: relative;
+}
+
+.help-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 210px;
+  background: var(--paper);
+  border: 1px solid #d4d8de;
+  border-top: 2px solid var(--blue);
+  box-shadow: 0 8px 24px rgba(9, 10, 14, 0.12);
+  padding: 6px;
+  z-index: 45;
+  display: grid;
+  gap: 2px;
+  animation: tour-rise 0.14s ease-out;
+}
+
+.help-menu-label {
+  padding: 5px 8px 4px;
+  font: 500 9px var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #818891;
+}
+
+.help-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border: 0;
+  background: transparent;
+  color: #252a30;
+  font-size: 12px;
+  text-align: left;
+  text-decoration: none;
+}
+
+.help-menu-item:hover {
+  background: #f2f4ff;
+  color: var(--blue);
+}
+
+.help-menu-item svg {
+  flex-shrink: 0;
+  color: #6c737c;
+}
+
+.help-menu-item:hover svg {
+  color: var(--blue);
+}
+
+.help-menu-divider {
+  height: 1px;
+  background: #eceef1;
+  margin: 4px 2px;
+}
+
+/* Settings onboarding row */
+.onboarding-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.onboarding-settings-copy {
+  display: grid;
+  gap: 4px;
+}
+
+.onboarding-settings-copy b {
+  font-size: 12px;
+  color: #16191d;
+}
+
+.onboarding-settings-copy span {
+  font-size: 11px;
+  color: #666e77;
+  line-height: 1.45;
+}
+
+@keyframes tour-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes tour-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (max-width: 720px) {
+  .tour-btn {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 12px;
+  }
+
+  .tour-skip-btn {
+    min-height: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-overlay,
+  .tour-spotlight-ring,
+  .tour-tooltip,
+  .help-menu-dropdown {
+    animation: none !important;
+    transition: none !important;
+  }
+}

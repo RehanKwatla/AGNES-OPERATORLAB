@@ -1,17 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLab } from './hooks/useLab'
 import { LiveAnalysis, LiveBenchmark, LiveDashboard, LiveExecution, LiveHistory, LiveOptimization, LiveProjects, LiveSettings, LiveVerification, LiveWorkspace } from './live-panels'
 import {
   Activity, ArrowRight, ArrowUpRight,
-  Check, ChevronRight, Code2, FileCode2,
-  Gauge, Grid2X2, History, Layers3, Menu, MoreHorizontal,
-  Settings2, ShieldCheck, X, type LucideIcon
+  BookOpen, Check, ChevronRight, Code2, CreditCard, FileCode2,
+  Gauge, Grid2X2, HelpCircle, History, Layers3, Menu, MoreHorizontal,
+  RotateCcw, Settings2, ShieldCheck, X, type LucideIcon
 } from 'lucide-react'
+import { OnboardingTour } from './onboarding/OnboardingTour'
+import { useOnboardingTour } from './onboarding/useOnboardingTour'
 import { PixelField } from './PixelField'
 import { PixelEdge } from './PixelEdge'
+import { PricingSection, type PricingTier } from './Pricing'
 import { AUTHORITATIVE_OPERATOR_CATALOG, classifyOperator } from './operator-catalog'
 
-type Page = 'Landing'|'Dashboard'|'Projects'|'Operator Workspace'|'AI Analysis'|'Optimization Workspace'|'Execution Monitor'|'Verification Center'|'Benchmark Lab'|'Experiment History'|'Settings'
+type Page = 'Landing'|'Dashboard'|'Projects'|'Operator Workspace'|'AI Analysis'|'Optimization Workspace'|'Execution Monitor'|'Verification Center'|'Benchmark Lab'|'Experiment History'|'Pricing'|'Settings'
 const ORBIT_SIZE=33
 const ORBIT_CELLS=Array.from({length:ORBIT_SIZE*ORBIT_SIZE},(_,i)=>{
   const x=i%ORBIT_SIZE,y=Math.floor(i/ORBIT_SIZE),dx=x-16,dy=y-16
@@ -27,7 +30,7 @@ const nav: {label: Page; icon: LucideIcon; group: string}[] = [
   {label:'Operator Workspace',icon:Code2,group:'OPTIMIZE'}, {label:'AI Analysis',icon:Activity,group:'OPTIMIZE'},
   {label:'Optimization Workspace',icon:FileCode2,group:'OPTIMIZE'}, {label:'Execution Monitor',icon:Activity,group:'OPTIMIZE'},
   {label:'Verification Center',icon:ShieldCheck,group:'VALIDATE'}, {label:'Benchmark Lab',icon:Gauge,group:'VALIDATE'},
-  {label:'Experiment History',icon:History,group:'VALIDATE'}, {label:'Settings',icon:Settings2,group:'SYSTEM'}
+  {label:'Experiment History',icon:History,group:'VALIDATE'}, {label:'Pricing',icon:CreditCard,group:'SYSTEM'}, {label:'Settings',icon:Settings2,group:'SYSTEM'}
 ]
 
 function initials(name: string) {
@@ -43,15 +46,46 @@ function App() {
   const [toast,setToast] = useState('')
   const [initialPrompt,setInitialPrompt] = useState('')
   const [initialOperatorName,setInitialOperatorName] = useState('')
-  const showToast = (s:string) => { setToast(s); window.setTimeout(()=>setToast(''),2600) }
+  const [workspaceProjectId,setWorkspaceProjectId] = useState('')
+  const showToast = useCallback((s:string) => { setToast(s); window.setTimeout(()=>setToast(''),2600) }, [])
   const lab = useLab(showToast)
+  const [helpOpen,setHelpOpen] = useState(false)
+  const helpRef = useRef<HTMLDivElement>(null)
   const [authOpen,setAuthOpen] = useState(false)
   const [authMode,setAuthMode] = useState<'login'|'register'>('login')
   const [authEmail,setAuthEmail] = useState('')
   const [authPassword,setAuthPassword] = useState('')
   const [authName,setAuthName] = useState('')
   const [pendingPage,setPendingPage] = useState<Page>('Dashboard')
-  const go = (p:Page) => { setPage(p); setMobileNav(false); window.scrollTo({top:0,behavior:'smooth'}) }
+  const go = useCallback((p:Page) => { if (p !== 'Operator Workspace') setWorkspaceProjectId(''); setPage(p); setMobileNav(false); setHelpOpen(false); window.scrollTo({top:0,behavior:'smooth'}) }, [])
+  const tour = useOnboardingTour({
+    inWorkspace: page !== 'Landing',
+    token: lab.token,
+    userId: lab.userId,
+    isDemoMode: lab.isDemoMode,
+    settingsLoaded: lab.settingsLoaded,
+    serverStatus: lab.settings?.onboarding_tour_status,
+    justRegistered: lab.justRegistered,
+    onPersistStatus: lab.saveOnboardingStatus,
+    onNavigate: go,
+    notify: showToast,
+    onConsumeJustRegistered: lab.consumeJustRegistered,
+  })
+  useEffect(() => {
+    if (!helpOpen) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (helpRef.current && !helpRef.current.contains(event.target as Node)) setHelpOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setHelpOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [helpOpen])
   const openApp = (next:Page, options?:{prompt?:string,operatorName?:string}) => {
     if (options?.prompt) setInitialPrompt(options.prompt)
     if (options?.operatorName) setInitialOperatorName(options.operatorName)
@@ -80,27 +114,39 @@ function App() {
     </aside>
     {mobileNav&&<button className="scrim" aria-label="Close navigation overlay" onClick={()=>setMobileNav(false)}/>}
     <main className="main-area">
-      <header className="topbar"><div className="top-left"><button className="icon-button menu-button" aria-label="Open navigation" onClick={()=>setMobileNav(true)}><Menu size={19}/></button><div className="breadcrumbs"><span>Atlas Research</span><ChevronRight size={13}/><b>{page}</b></div></div><div className="top-actions"><div className="system-status"><i/>{lab.token==='demo-session'?'LOCAL DEMO':lab.health==='ok'?'API READY':lab.health==='offline'?'API OFFLINE':'CHECKING API'}</div><button className="top-avatar" onClick={()=>go('Settings')} aria-label="Account settings">{initials(lab.displayName)}</button></div></header>
+      <header className="topbar"><div className="top-left"><button className="icon-button menu-button" aria-label="Open navigation" onClick={()=>setMobileNav(true)}><Menu size={19}/></button><div className="breadcrumbs"><span>Atlas Research</span><ChevronRight size={13}/><b>{page}</b></div></div><div className="top-actions"><div className="system-status"><i/>{lab.token==='demo-session'?'LOCAL DEMO':lab.health==='ok'?'API READY':lab.health==='offline'?'API OFFLINE':'CHECKING API'}</div><div className="help-menu-wrap" ref={helpRef}><button className="icon-button" type="button" aria-label="Help menu" aria-expanded={helpOpen} aria-haspopup="menu" onClick={()=>setHelpOpen(v=>!v)}><HelpCircle size={16}/></button>{helpOpen&&<div className="help-menu-dropdown" role="menu"><div className="help-menu-label">HELP</div><button className="help-menu-item" type="button" role="menuitem" onClick={()=>{setHelpOpen(false);tour.restartTour()}}><RotateCcw size={14}/>Restart product tour</button><div className="help-menu-divider"/><a className="help-menu-item" role="menuitem" href="https://github.com/RehanKwatla/AGNES-OPERATORLAB#readme" target="_blank" rel="noreferrer" onClick={()=>setHelpOpen(false)}><BookOpen size={14}/>Documentation</a></div>}</div><button className="top-avatar" onClick={()=>go('Settings')} aria-label="Account settings">{initials(lab.displayName)}</button></div></header>
       <div className="content-wrap">
         {page==='Dashboard'&&<LiveDashboard lab={lab} go={go}/>}
-        {page==='Projects'&&<LiveProjects lab={lab} go={go}/>}
-        {page==='Operator Workspace'&&<LiveWorkspace lab={lab} go={go} initialPrompt={initialPrompt} initialOperatorName={initialOperatorName} onClearInitial={()=>{setInitialPrompt('');setInitialOperatorName('')}}/>}
+        {lab.error && <p role="alert" className="panel">{lab.error}</p>}
+        {page==='Projects'&&<LiveProjects lab={lab} go={go} onOpenProject={id=>{setWorkspaceProjectId(id);go('Operator Workspace')}}/>}
+        {page==='Operator Workspace'&&<LiveWorkspace lab={lab} go={go} initialProjectId={workspaceProjectId} initialPrompt={initialPrompt} initialOperatorName={initialOperatorName} onClearInitial={()=>{setInitialPrompt('');setInitialOperatorName('');setWorkspaceProjectId('')}}/>}
         {page==='AI Analysis'&&<LiveAnalysis lab={lab} go={go}/>}
         {page==='Optimization Workspace'&&<LiveOptimization lab={lab} go={go}/>}
         {page==='Execution Monitor'&&<LiveExecution lab={lab} go={go}/>}
         {page==='Verification Center'&&<LiveVerification lab={lab} go={go}/>}
         {page==='Benchmark Lab'&&<LiveBenchmark lab={lab} go={go}/>}
         {page==='Experiment History'&&<LiveHistory lab={lab} go={go}/>}
-        {page==='Settings'&&<LiveSettings lab={lab}/>}
+        {page==='Pricing'&&<PricingSection embedded onSelectPlan={(tier:PricingTier, billing)=>showToast(`${tier.name} (${billing}) selected — billing coming soon.`)}/>}
+        {page==='Settings'&&<LiveSettings lab={lab} onRestartTour={tour.restartTour} tourStatus={tour.status}/>}
       </div>
       <footer className="app-footer"><span>AGNES OPERATORLAB <i className="footer-pixel"/> Numerical optimization workspace</span><span>{lab.token==='demo-session'?'DEMO SESSION':lab.token?'API CONNECTED':'SIGN IN REQUIRED'} · v1.0.0</span></footer>
     </main>
+    <OnboardingTour
+      isOpen={tour.isOpen}
+      stepIndex={tour.stepIndex}
+      isDemoMode={lab.isDemoMode}
+      reducedMotion={Boolean(lab.settings?.reduced_motion)}
+      onNext={tour.nextStep}
+      onBack={tour.prevStep}
+      onSkip={tour.skipTour}
+      onFinish={tour.finishTour}
+    />
     {toast&&<div className="toast" role="status"><Check size={15}/>{toast}</div>}
   </div>
 }
 
 function AuthModal({mode,setMode,email,setEmail,password,setPassword,name,setName,busy,error,onClose,onSubmit,onDemo}:{mode:'login'|'register',setMode:(mode:'login'|'register')=>void,email:string,setEmail:(value:string)=>void,password:string,setPassword:(value:string)=>void,name:string,setName:(value:string)=>void,busy:boolean,error:string,onClose:()=>void,onSubmit:()=>void,onDemo:()=>void}){
-  return <div className="modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)onClose()}}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><div className="modal-head"><div><small>OPERATORLAB</small><h2 id="auth-title">{mode==='login'?'Sign in':'Create account'}</h2></div><button className="icon-button" aria-label="Close dialog" onClick={onClose}><X size={17}/></button></div>{mode==='register'&&<><label className="field-label" htmlFor="auth-name">Name</label><input id="auth-name" className="text-field" value={name} onChange={event=>setName(event.target.value)}/></>}<label className="field-label" htmlFor="auth-email">Email</label><input id="auth-email" className="text-field" type="email" autoComplete="username" value={email} onChange={event=>setEmail(event.target.value)}/><label className="field-label" htmlFor="auth-password">Password</label><input id="auth-password" className="text-field" type="password" autoComplete={mode==='login'?'current-password':'new-password'} value={password} onChange={event=>setPassword(event.target.value)}/>{error&&<p role="alert">{error}</p>}<p className="field-hint">Want to explore right away? Use the demo account (connects to the seeded backend if running, or starts a local demo session).</p><div className="modal-actions"><button className="button button-secondary" type="button" disabled={busy} onClick={onDemo}>Use demo account</button><button className="button button-quiet" type="button" onClick={()=>setMode(mode==='login'?'register':'login')}>{mode==='login'?'Create account':'Use an existing account'}</button><button className="button button-primary" type="button" disabled={busy||!email||password.length<8} onClick={onSubmit}>{busy?'Please wait':'Continue'}</button></div></section></div>
+  return <div className="modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)onClose()}}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><div className="modal-head"><div><small>OPERATORLAB</small><h2 id="auth-title">{mode==='login'?'Sign in':'Create account'}</h2></div><button className="icon-button" aria-label="Close dialog" onClick={onClose}><X size={17}/></button></div>{mode==='register'&&<><label className="field-label" htmlFor="auth-name">Name</label><input id="auth-name" className="text-field" value={name} onChange={event=>setName(event.target.value)}/></>}<label className="field-label" htmlFor="auth-email">Email</label><input id="auth-email" className="text-field" type="email" autoComplete="username" value={email} onChange={event=>setEmail(event.target.value)}/><label className="field-label" htmlFor="auth-password">Password</label><input id="auth-password" className="text-field" type="password" autoComplete={mode==='login'?'current-password':'new-password'} value={password} onChange={event=>setPassword(event.target.value)}/>{error&&<p role="alert">{error}</p>}<p className="field-hint">Use the demo account to access the live workspace, create projects, and run experiments.</p><div className="modal-actions"><button className="button button-secondary" type="button" disabled={busy} onClick={onDemo}>Use demo account</button><button className="button button-quiet" type="button" onClick={()=>setMode(mode==='login'?'register':'login')}>{mode==='login'?'Create account':'Use an existing account'}</button><button className="button button-primary" type="button" disabled={busy||!email||password.length<8} onClick={onSubmit}>{busy?'Please wait':'Continue'}</button></div></section></div>
 }
 
 const landingOps = AUTHORITATIVE_OPERATOR_CATALOG.map(item => {
@@ -146,7 +192,7 @@ function Landing({onLaunch,onWorkspace,catalog}:{onLaunch:()=>void,onWorkspace:(
   const cards=catalog.length?catalog:landingOps
   const visible=cards.filter(o=>filter==='All'||o.group===filter)
   const submit=(e:React.FormEvent)=>{e.preventDefault();if(!query.trim()){flash('Enter a workload prompt to preview it locally');return}onWorkspace({prompt:query.trim()})}
-  const links=[['Operators','#operators'],['Workflow','#workflow'],['Benchmarks','#benchmarks'],['Docs','#docs']]
+  const links=[['Operators','#operators'],['Workflow','#workflow'],['Benchmarks','#benchmarks'],['Pricing','#pricing'],['Docs','#docs']]
   return <div className="landing">
     <section className="lp-hero" id="top" onPointerMove={movePixelField} onPointerLeave={resetPixelField}><PixelField /><header className="lp-header"><a className="lp-brand" href="#top" aria-label="AGNES OperatorLab home"><span className="lp-mark">▦</span><span><b>AGNES</b><small>OPERATORLAB</small></span></a><button className="lp-menu" onClick={()=>setMobileOpen(v=>!v)} aria-label="Toggle navigation">☰</button><nav className={mobileOpen?'lp-nav open':'lp-nav'}>{links.map(([label,href])=><a key={label} href={href} onClick={()=>setMobileOpen(false)}>{label}</a>)}</nav><button className="lp-launch" onClick={onLaunch}>Launch workspace <ArrowUpRight size={15}/></button></header>
       <div className="lp-hero-content"><div className="lp-eyebrow"><i/> NUMERICAL OPERATOR OPTIMIZATION</div><h1>Better operators<br/>for <span className="lp-highlight">AI workloads</span></h1><p className="lp-subtitle">Find bottlenecks, compare optimized candidates, and verify numerical accuracy.</p>
@@ -163,8 +209,10 @@ function Landing({onLaunch,onWorkspace,catalog}:{onLaunch:()=>void,onWorkspace:(
     <PixelEdge from="#0b21e2" to="#ffffff" />
     <section className="lp-section lp-compare"><div className="lp-container"><div className="lp-kicker">ENGINEERING TRADE-OFFS</div><h2>Designed for the optimization loop</h2><div className="lp-table-scroll"><table><thead><tr><th>CAPABILITY</th><th className="lp-agnes-col">AGNES OperatorLab</th><th>Manual tuning</th><th>General profiler</th></tr></thead><tbody>{[['Candidate comparison','Side-by-side runs','Manual notes','Profiling views'],['Numerical tolerance','Explicit verification','Manual test setup','Usually external'],['Workload configuration','Reusable operator setup','Per-project scripts','Tool-specific'],['Result history','Experiment workspace','Local files','Profiler sessions']].map(row=><tr key={row[0]}>{row.map((c,i)=><td className={i===1?'lp-agnes-col':''} key={c}>{c}</td>)}</tr>)}</tbody></table></div><p className="lp-sim-disclaimer">Signed-in Sparse GEMM runs execute and record verification. This page does not invent a speedup.</p><div className="lp-banner"><PixelField variant="band" /><div><b>Bring your next workload into focus</b><span>Configure, inspect, compare, and verify in one engineering workspace.</span></div><button onClick={onLaunch}>Launch workspace <ArrowUpRight size={15}/></button></div></div></section>
     <PixelEdge from="#ffffff" to="#0b21e2" />
+    <PricingSection onSelectPlan={(tier, billing)=>{ if(tier.id==='team'){ flash(`Research Team (${billing}) — contact us for lab onboarding.`); return } flash(`${tier.name} (${billing}) selected — launching workspace.`); onLaunch() }} />
+    <PixelEdge from="#f8f8fa" to="#0b21e2" />
     <section className="lp-closing" id="docs" onPointerMove={movePixelField} onPointerLeave={resetPixelField}><PixelField /><div className="lp-container"><div className="lp-kicker">AGNES OPERATORLAB</div><h2>Make numerical work<br/><span className="lp-highlight">measurably better</span></h2><p>Start with a workload. Leave with a candidate you can inspect and verify.</p><div className="lp-closing-actions"><button onClick={onLaunch}>Launch workspace <ArrowUpRight size={15}/></button><a href="#workflow">Read the workflow <ArrowRight size={14}/></a></div></div></section><PixelEdge from="#0b21e2" to="#010101" />
-    <footer className="lp-footer"><div className="lp-container"><div className="lp-footer-main"><a className="lp-brand" href="#top"><span className="lp-mark">▦</span><span><b>AGNES</b><small>OPERATORLAB</small></span></a><div><b>PRODUCT</b><a href="#operators">Operators</a><a href="#workflow">Workflow</a><a href="#benchmarks">Benchmarks</a></div><div><b>WORKSPACE</b><button onClick={onLaunch}>Launch workspace</button><a href="#docs">Documentation</a></div><div><b>ABOUT</b><a href="#top">Numerical optimization</a><a href="#workflow">Verification rules</a></div></div><div className="lp-footer-bottom"><span>© 2026 AGNES OPERATORLAB</span><span>MEASURED RESULTS APPEAR IN THE SIGNED-IN WORKSPACE</span></div></div></footer>
+    <footer className="lp-footer"><div className="lp-container"><div className="lp-footer-main"><a className="lp-brand" href="#top"><span className="lp-mark">▦</span><span><b>AGNES</b><small>OPERATORLAB</small></span></a><div><b>PRODUCT</b><a href="#operators">Operators</a><a href="#workflow">Workflow</a><a href="#benchmarks">Benchmarks</a><a href="#pricing">Pricing</a></div><div><b>WORKSPACE</b><button onClick={onLaunch}>Launch workspace</button><a href="https://github.com/RehanKwatla/AGNES-OPERATORLAB#readme" target="_blank" rel="noreferrer">Documentation</a></div><div><b>ABOUT</b><a href="#top">Numerical optimization</a><a href="#workflow">Verification rules</a></div></div><div className="lp-footer-bottom"><span>© 2026 AGNES OPERATORLAB</span><span>MEASURED RESULTS APPEAR IN THE SIGNED-IN WORKSPACE</span></div></div></footer>
     {notice&&<div className="lp-toast" role="status">{notice}</div>}
   </div>
 }

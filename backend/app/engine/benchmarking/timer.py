@@ -1,8 +1,9 @@
-"""Wall-clock samples are taken in the worker with time.perf_counter.
+"""Trusted wall samples cover one isolated worker process per invocation.
 
-The parent never invents a sample. Warmup iterations are counted separately
-and are not included in the lists this module summarizes.
+The host supervisor owns the monotonic clock. Each sample includes process
+startup, sandbox setup, candidate import, one call, result serialization, and
+process exit. Child-reported timing is never used.
 """
 
-TIMING_METHOD = "perf_counter"
+TIMING_METHOD = "host_wall_process"
 DEVICE = "cpu"
