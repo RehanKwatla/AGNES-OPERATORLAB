@@ -401,7 +401,7 @@ def persist_report(db: Session, run: Run, experiment: Experiment, report, candid
     elif report.execution_status == "failed":
         run.status = "failed"
         run.error_code = "execution_failed"
-        run.error_message = "The worker did not produce a comparable result."
+        run.error_message = (report.rejection_reason or "The worker did not produce a comparable result.")[:2000]
         experiment.status = "failed"
     else:
         run.status = "succeeded"

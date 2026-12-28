@@ -673,7 +673,8 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
     })
     const addedCount = sugDecorated.filter(x => x.kind === 'added' || x.kind === 'modified').length
     const removedCount = baseDecorated.filter(x => x.kind === 'removed' || x.kind === 'modified').length
-    return { baseDecorated, sugDecorated, addedCount, removedCount }
+    const identical = Boolean(baseline && suggestion && baseline.trim() === suggestion.trim())
+    return { baseDecorated, sugDecorated, addedCount, removedCount, identical }
   }, [baseline, suggestion])
 
   const isCurrentVersionReviewed = Boolean(lab.suggestion && lab.reviewState.source_id === lab.suggestion.source_id)
@@ -705,6 +706,11 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
     </div>
 
     {lab.error && <section className="panel" role="alert" style={{ marginBottom: 14 }}><p>{lab.error}</p></section>}
+    {diff.identical && (
+      <section className="panel" role="alert" style={{ marginBottom: 14, borderColor: '#f59e0b', background: '#fffbeb' }}>
+        <p style={{ margin: 0 }}><b>Identical code (+0 / −0):</b> The proposed candidate matches the baseline line for line. Generate a new optimization or edit the candidate before running. Also make sure your baseline defines the required operator function (e.g. <code>def sparse_gemm(A, B):</code>) with no interactive <code>input()</code> calls.</p>
+      </section>
+    )}
 
     {/* D & E. Human approval callout & status */}
     <div className="review-callout">
