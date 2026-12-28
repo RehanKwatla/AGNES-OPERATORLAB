@@ -10,7 +10,7 @@ from app.ai.response_parser import normalize_and_hash_source, validate_candidate
 from app.ai.schemas import CandidateGenerationRequest
 from app.config import get_settings
 from app.models.candidate import CandidateEvaluation
-from app.services.candidates import rank_batch_evaluations
+from app.services.candidates import _eval_to_response, rank_batch_evaluations
 
 BASELINE = "def sparse_gemm(A, B):\n    return A @ B\n"
 
@@ -156,6 +156,37 @@ def test_correctness_first_ranking_rejects_faster_incorrect_and_unverified():
     assert c_fast_wrong.rank is None
     assert c_timeout.rank is None
     assert c_pass_untrusted.rank is None
+
+
+def test_candidate_response_exposes_only_canonical_measurement_status():
+    batch_id = uuid4()
+    trusted_cases = [{
+        "measurement_method": "host_wall_process",
+        "measurement_verified": True,
+        "measurement_status": "MEASUREMENT_VERIFIED",
+        "reference_measurement_record_sha256": "e" * 64,
+        "baseline_measurement_record_sha256": "a" * 64,
+        "candidate_measurement_record_sha256": "b" * 64,
+    }]
+    trusted = CandidateEvaluation(
+        candidate_id=uuid4(), batch_id=batch_id, execution_status="succeeded",
+        verification_status="pass", cases=trusted_cases, candidate_median_seconds=0.01,
+        baseline_median_seconds=0.02, speedup=2.0, rank=1,
+    )
+    response = _eval_to_response(trusted)
+    assert response is not None
+    assert response.measurement_status == "MEASUREMENT_VERIFIED"
+    assert response.speedup == 2.0
+
+    untrusted = CandidateEvaluation(
+        candidate_id=uuid4(), batch_id=batch_id, execution_status="succeeded",
+        verification_status="pass", cases=[], candidate_median_seconds=1e-9,
+        speedup=999999999.0, rank=1,
+    )
+    rejected = _eval_to_response(untrusted)
+    assert rejected is not None
+    assert rejected.measurement_status == "UNVERIFIED"
+    assert rejected.speedup is None and rejected.rank is None
 
 
 def test_ranking_returns_none_when_no_candidate_passes_verification():

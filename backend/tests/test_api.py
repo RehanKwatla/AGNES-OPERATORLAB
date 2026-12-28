@@ -85,6 +85,7 @@ def test_experiment_and_real_run(database):
     body = results.json()
     assert body["verification"]["status"] == "pass"
     assert body["verification"]["max_abs_error"] <= 1e-6
+    assert body["benchmark"]["measurement_status"] == "MEASUREMENT_VERIFIED"
     assert body["benchmark"]["speedup"] == body["benchmark"]["baseline_median_seconds"] / body["benchmark"]["candidate_median_seconds"]
     assert body["run"]["execution_environment"]["user_source_executed"] is True
     wrong = api.post(
@@ -102,6 +103,7 @@ def test_experiment_and_real_run(database):
     assert failed_body["verification"]["status"] == "fail"
     assert failed_body["verification"]["max_abs_error"] > 1e-6
     assert failed_body["benchmark"]["speedup"] is None
+    assert failed_body["benchmark"]["measurement_status"] == "MEASUREMENT_VERIFIED"
 
 
 def test_invalid_dimension_is_rejected(database):

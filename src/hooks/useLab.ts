@@ -1,6 +1,8 @@
 import { currentSuggestion, latestBaseline } from '../source-selection'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, api, type ActivityItem, type Analysis, type CandidateBatch, type CandidateDetail, type CompareRunsResponse, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type RunSummary, type ScalingSweepResponse, type Settings, type UsageSummary } from '../api/client'
+import type { OnboardingTourStatus } from '../api/client'
+import { DEMO_TOUR_STORAGE_KEY } from '../onboarding/tourConfig'
 import { NUCLEUS_DEFAULTS, formatBatchError, getNucleusOperatorSpec, isActiveBatchStatus, isValidBatchResponse } from '../nucleus'
 import {
   AUTHORITATIVE_OPERATOR_CATALOG,
@@ -305,6 +307,18 @@ export function useLab(notify: (message: string) => void) {
     setBatchError('Batch polling timed out while waiting for the backend worker. Click Refresh status to check again.')
   }, [])
 
+  const runExperiment = async (accessToken: string, experimentId: string) => {
+    const created = await api.createRun(accessToken, experimentId)
+    let status = created.status
+    for (let attempt = 0; attempt < 90 && (status === 'queued' || status === 'running'); attempt += 1) {
+      await new Promise(resolve => window.setTimeout(resolve, 1000))
+      status = (await api.runStatus(accessToken, created.id)).status
+    }
+    setRun(await api.runResults(accessToken, created.id))
+    await refresh().catch(() => {})
+    notify(status === 'failed' ? 'Run failed. See Execution Monitor for details.' : status === 'succeeded' ? 'Run finished' : 'Run is still in progress')
+  }
+
   // W-02: hydrate human approval state from backend whenever active suggestion changes (survives page reload).
   useEffect(() => {
     const sourceId = suggestion?.source_id ?? ''
@@ -370,7 +384,9 @@ export function useLab(notify: (message: string) => void) {
   }, [token, experiment?.id, pollCandidateBatch])
 
   return {
-    token, displayName, projects, operators, operatorsLoading, operatorsError, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, usageWindow, experimentRuns,
+    token, userId, isDemoMode: token === DEMO_TOKEN, settingsLoaded, justRegistered,
+    consumeJustRegistered: useCallback(() => setJustRegistered(false), []),
+    displayName, projects, operators, operatorsLoading, operatorsError, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, usageWindow, experimentRuns,
     candidateBatch, batchIntelligence, selectedCandidate, batchBusy, batchError,
     loadUsage: (window: '7d' | '30d' | '90d') => guard(async () => {
       setUsageWindow(window)

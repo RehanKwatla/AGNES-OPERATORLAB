@@ -1030,6 +1030,7 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
     runStatus: lab.run?.run.status,
     verificationStatus: lab.run?.verification?.status,
     measurementVerified: benchmark?.measurement_verified,
+    measurementStatus: benchmark?.measurement_status,
     measurementTrustState: benchmark?.measurement_trust_state,
     measurementMethod: benchmark?.measurement_method,
     cases: lab.run?.verification?.cases,

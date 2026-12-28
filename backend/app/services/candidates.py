@@ -23,7 +23,7 @@ from app.ai.schemas import CandidateGenerationRequest
 from app.config import get_settings
 from app.core.capabilities import generation_supported_operators, get_capability
 from app.core.errors import AppError
-from app.engine.benchmarking.provenance import has_trusted_case_measurements
+from app.engine.benchmarking.provenance import has_trusted_case_measurements, measurement_status
 from app.models import CandidateArtifact, CandidateBatch, CandidateEvaluation, Experiment, User
 from app.models.base import utcnow
 from app.repositories.access import latest_source, operator_by_id, owned_experiment, owned_project
@@ -55,6 +55,7 @@ class CandidateEvaluationResponse(BaseModel):
     runtime_improvement_percent: float | None = None
     rank: int | None = None
     execution_environment: dict | None = None
+    measurement_status: str
 
 
 class CandidateSummaryResponse(BaseModel):
@@ -148,6 +149,7 @@ def _eval_to_response(ev: CandidateEvaluation | None) -> CandidateEvaluationResp
         runtime_improvement_percent=ev.runtime_improvement_percent if verified else None,
         rank=ev.rank if verified else None,
         execution_environment=ev.execution_environment,
+        measurement_status=measurement_status(ev.cases, trusted=verified),
     )
 
 

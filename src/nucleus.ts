@@ -62,6 +62,7 @@ export interface BatchCandidateLike {
     speedup: number | null
     rank: number | null
     measurement_verified?: boolean | null
+    measurement_status?: string | null
     measurement_trust_state?: string | null
   } | null
 }
@@ -86,7 +87,10 @@ export function isCandidateVerified(candidate: BatchCandidateLike): boolean {
 export function verifiedSpeedup(candidate: BatchCandidateLike): number | null {
   if (!isCandidateVerified(candidate)) return null
   if (candidate.evaluation?.measurement_verified === false) return null
-  const trustState = candidate.evaluation?.measurement_trust_state
+  const canonical = candidate.evaluation?.measurement_status
+  const legacy = candidate.evaluation?.measurement_trust_state
+  if (canonical != null && legacy != null && canonical !== legacy) return null
+  const trustState = canonical ?? legacy
   if (typeof trustState === 'string' && trustState !== 'MEASUREMENT_VERIFIED') return null
   const s = candidate.evaluation?.speedup
   return typeof s === 'number' && Number.isFinite(s) && s > 0 ? s : null

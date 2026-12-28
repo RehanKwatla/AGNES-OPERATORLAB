@@ -19,6 +19,7 @@ export interface BenchmarkTrustInput {
   runStatus?: string | null
   verificationStatus?: string | null
   measurementVerified?: boolean | null
+  measurementStatus?: string | null
   measurementTrustState?: string | null
   measurementMethod?: string | null
   cases?: Array<Record<string, unknown>> | null
@@ -39,11 +40,15 @@ export function deriveMeasurementTrustState(input: BenchmarkTrustInput): Measure
     return 'MEASUREMENT_PENDING'
   }
 
+  const canonical = input.measurementStatus
+  const legacy = input.measurementTrustState
+  if (canonical != null && legacy != null && canonical !== legacy) return 'MEASUREMENT_FAILED'
+  const explicitValue = canonical ?? legacy
   if (
-    typeof input.measurementTrustState === 'string' &&
-    VALID_TRUST_STATES.has(input.measurementTrustState as MeasurementTrustState)
+    typeof explicitValue === 'string' &&
+    VALID_TRUST_STATES.has(explicitValue as MeasurementTrustState)
   ) {
-    const explicit = input.measurementTrustState as MeasurementTrustState
+    const explicit = explicitValue as MeasurementTrustState
     if (explicit === 'MEASUREMENT_VERIFIED') {
       // Never honor an explicit verified label if verification failed or provenance flag contradicts it.
       if (verificationStatus !== 'pass' || input.measurementVerified === false) {

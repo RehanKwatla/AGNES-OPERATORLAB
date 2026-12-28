@@ -96,6 +96,7 @@ class BenchmarkResponse(BaseModel):
     speedup: float | None
     runtime_improvement_percent: float | None = None
     memory_reduction_percent: float | None = None
+    measurement_status: str
     created_at: datetime
 
 

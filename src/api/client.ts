@@ -90,6 +90,7 @@ export type RunResults = {
     candidate_peak_tracemalloc_bytes: number
     measurement_verified?: boolean | null
     measurement_method?: string | null
+    measurement_status?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
     measurement_trust_state?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
   } | null
 }
@@ -147,6 +148,7 @@ export type CandidateEvaluation = {
   execution_environment: Record<string, unknown> | null
   measurement_verified?: boolean | null
   measurement_method?: string | null
+  measurement_status?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
   measurement_trust_state?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
 }
 export type CandidateSummary = {
@@ -225,9 +227,9 @@ export const api = {
       sandbox_bwrap_available?: boolean
       sandbox_isolation_verified?: boolean
     }>('/api/v1/health'),
-  register: (body: { email: string; password: string; display_name: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/register', { method: 'POST', body }),
-  login: (body: { email: string; password: string }) => request<{ access_token: string; user: { display_name: string; email: string } }>('/api/v1/auth/login', { method: 'POST', body }),
-  me: (token: string) => request<{ display_name: string; email: string; workspace_id: string }>('/api/v1/auth/me', { token }),
+  register: (body: { email: string; password: string; display_name: string }) => request<{ access_token: string; user: { id?: string; display_name: string; email: string } }>('/api/v1/auth/register', { method: 'POST', body }),
+  login: (body: { email: string; password: string }) => request<{ access_token: string; user: { id?: string; display_name: string; email: string } }>('/api/v1/auth/login', { method: 'POST', body }),
+  me: (token: string) => request<{ id?: string; display_name: string; email: string; workspace_id: string }>('/api/v1/auth/me', { token }),
   changePassword: (token: string, current_password: string, new_password: string) => request<{ status: string }>('/api/v1/auth/password', { method: 'PATCH', token, body: { current_password, new_password } }),
   operators: () => request<{ items: Operator[] }>('/api/v1/operators?limit=100'),
   projects: (token: string) => request<{ items: Project[] }>('/api/v1/projects?limit=100', { token }),

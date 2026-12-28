@@ -27,6 +27,20 @@ def has_trusted_case_measurements(cases: object) -> bool:
     return True
 
 
+def measurement_status(cases: object, *, trusted: bool | None = None) -> str:
+    """Expose one conservative status derived from persisted host provenance."""
+    if trusted is None:
+        trusted = has_trusted_case_measurements(cases)
+    if trusted:
+        return "MEASUREMENT_VERIFIED"
+    if isinstance(cases, list) and any(
+        isinstance(case, dict) and case.get("measurement_status") == "MEASUREMENT_FAILED"
+        for case in cases
+    ):
+        return "MEASUREMENT_FAILED"
+    return "UNVERIFIED"
+
+
 def has_trusted_run_measurement(timing_method: object, cases: object, environment: object) -> bool:
     """Preserve the closed built-in executor while rejecting legacy user-code timings."""
     if timing_method == TRUSTED_TIMING_METHOD:
