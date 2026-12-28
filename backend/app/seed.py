@@ -21,12 +21,14 @@ def seed() -> None:
     try:
         for item in OPERATORS:
             code = str(item["code"])
+            catalog_fields = ("name", "category", "summary", "tag", "symbol", "complexity", "executable")
             existing = db.scalar(select(Operator).where(Operator.code == code))
-            fields = {key: item[key] for key in ("code", "name", "category", "summary", "tag", "symbol", "complexity", "executable")}
+            payload = {key: item[key] for key in ("code", *catalog_fields)}
             if existing is None:
-                db.add(Operator(id=operator_id(code), **fields))
+                db.add(Operator(id=operator_id(code), **payload))
             else:
-                existing.executable = bool(item["executable"])
+                for key in catalog_fields:
+                    setattr(existing, key, item[key])
         db.commit()
         if not settings.seed_user_password:
             return
