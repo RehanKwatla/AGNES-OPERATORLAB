@@ -1,5 +1,6 @@
 import { NucleusBatchPanel } from './components/NucleusBatchPanel'
 import { currentSuggestion, latestBaseline } from './source-selection'
+import { classifyOperator, defaultSourceForOperator, isGenerationEnabled, validateSourceFile } from './operator-catalog'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity, Archive, ArrowDownRight, ArrowRight, CheckCircle2, Code2, Copy, Cpu,
@@ -369,20 +370,20 @@ export function LiveWorkspace({
   const [seed, setSeed] = useState(11)
   const [atol, setAtol] = useState(1e-6)
   const [activeTab, setActiveTab] = useState<'candidate' | 'baseline'>('candidate')
+  // G-08: independent state buffers for baseline and candidate editors so
+  // upload/paste/edit/operator-switch never cross-contaminate each other.
   const [uploadedBaseline, setUploadedBaseline] = useState<{ filename: string; content: string; origin: 'upload' } | null>(null)
   const [uploadError, setUploadError] = useState('')
   const storedCandidate = currentSuggestion(lab.experiment?.sources ?? [])?.content
   const baselineSource = latestBaseline(lab.experiment?.sources ?? [])
-  const storedBaseline = uploadedBaseline?.content ?? baselineSource?.content
-  const [candidate, setCandidate] = useState(storedCandidate ?? 'def sparse_gemm(A, B):\n    return A @ B\n')
-  const candidateFor = (code: string | undefined) => {
-    if (code === 'blocked-gemm') return 'def dense_gemm(A, B):\n    return A @ B\n'
-    if (code === 'dot-product') return 'import numpy as np\n\ndef dot_product(a, b):\n    return np.dot(a, b)\n'
-    if (code === 'layer-normalization') return 'import numpy as np\n\ndef layer_norm(x, eps):\n    mean = np.mean(x)\n    variance = np.mean((x - mean) ** 2)\n    return (x - mean) / np.sqrt(variance + eps)\n'
-    return 'def sparse_gemm(A, B):\n    return A @ B\n'
-  }
+  const [baselineDraft, setBaselineDraft] = useState(baselineSource?.content ?? '')
+  const [baselineDirty, setBaselineDirty] = useState(false)
+  const [candidate, setCandidate] = useState(storedCandidate ?? defaultSourceForOperator(lab.operators.find(item => item.id === operatorId)?.code))
+  const [candidateDirty, setCandidateDirty] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const appliedInitialRef = useRef(false)
+  const lastExperimentIdRef = useRef<string | null>(null)
+  const uploadSeqRef = useRef(0)
 
   useEffect(() => {
     if (!projectId && lab.projects.length > 0) setProjectId(lab.projects[0].id)
@@ -409,6 +410,7 @@ export function LiveWorkspace({
 
   useEffect(() => {
     if (!lab.experiment || appliedInitialRef.current) return
+    const switchedExperiment = lastExperimentIdRef.current !== lab.experiment.id
     setProjectId(lab.experiment.project_id)
     setOperatorId(lab.experiment.operator_id)
     setName(lab.experiment.name)
@@ -418,34 +420,61 @@ export function LiveWorkspace({
     setDensity(lab.experiment.density ?? 0.25)
     setSeed(lab.experiment.seed)
     setAtol(lab.experiment.atol)
-    const latest = currentSuggestion(lab.experiment.sources) ?? latestBaseline(lab.experiment.sources)
-    if (latest) setCandidate(latest.content)
-  }, [lab.experiment])
-
-  useEffect(() => { setUploadedBaseline(null) }, [lab.experiment?.id])
+    const expBaseline = latestBaseline(lab.experiment.sources)
+    const expSuggestion = currentSuggestion(lab.experiment.sources)
+    if (switchedExperiment) {
+      lastExperimentIdRef.current = lab.experiment.id
+      uploadSeqRef.current += 1
+      setUploadedBaseline(null)
+      setBaselineDraft(expBaseline?.content ?? '')
+      setBaselineDirty(false)
+      setCandidate(expSuggestion?.content ?? defaultSourceForOperator(lab.operators.find(item => item.id === lab.experiment?.operator_id)?.code))
+      setCandidateDirty(false)
+    } else {
+      // Only hydrate buffers that the user has not edited locally.
+      // Updating baseline must NEVER overwrite the candidate editor buffer.
+      if (!baselineDirty && !uploadedBaseline && expBaseline) setBaselineDraft(expBaseline.content)
+      if (!candidateDirty && expSuggestion) setCandidate(expSuggestion.content)
+    }
+  }, [lab.experiment, lab.operators, baselineDirty, uploadedBaseline, candidateDirty])
 
   const selected = lab.operators.find(item => item.id === operatorId)
+  const selectedClass = selected ? classifyOperator(selected) : null
   const activeMatches = Boolean(lab.experiment && lab.experiment.project_id === projectId && lab.experiment.operator_id === operatorId)
-  const workload = { project_id: projectId, operator_id: operatorId, name, rows, cols, inner_dim: inner, density, seed, atol, ...(uploadedBaseline ? { source: uploadedBaseline } : {}) }
+  const effectiveBaseline = uploadedBaseline
+    ? uploadedBaseline
+    : baselineDirty
+      ? { filename: baselineSource?.filename ?? 'baseline.py', content: baselineDraft, origin: 'editor' as const }
+      : null
+  const workload = { project_id: projectId, operator_id: operatorId, name, rows, cols, inner_dim: inner, density, seed, atol, ...(effectiveBaseline ? { source: effectiveBaseline } : {}) }
 
   const handleUpload = async (file: File) => {
     setUploadError('')
+    const seq = ++uploadSeqRef.current
+    const startExpId = lab.experiment?.id ?? null
+    const startOpId = operatorId
     try {
       const content = await file.text()
-      if (!content.trim()) { setUploadError('The source file is empty.'); return }
-      if (content.length > 200_000) { setUploadError('Source files must be at most 200,000 characters.'); return }
+      // Ignore stale async reads if another file was selected or context switched.
+      if (uploadSeqRef.current !== seq) return
+      if ((lab.experiment?.id ?? null) !== startExpId || operatorId !== startOpId) return
+      const check = validateSourceFile(file, content)
+      if (!check.ok) { setUploadError(check.error); return }
       const source = { filename: file.name, content, origin: 'upload' as const }
       if (activeMatches && !(await lab.updateBaselineSource(file.name, content, 'upload'))) return
+      if (uploadSeqRef.current !== seq) return
+      // G-08: update ONLY the baseline buffer; never overwrite the candidate editor.
       setUploadedBaseline(source)
-      setCandidate(content)
+      setBaselineDraft(content)
+      setBaselineDirty(false)
       setActiveTab('baseline')
     } catch {
-      setUploadError('Could not read the source file.')
+      if (uploadSeqRef.current === seq) setUploadError('Could not read the source file.')
     }
   }
 
   const copySource = async () => {
-    const text = activeTab === 'baseline' ? (storedBaseline ?? '') : candidate
+    const text = activeTab === 'baseline' ? baselineDraft : candidate
     try {
       await navigator.clipboard.writeText(text)
     } catch {
@@ -458,7 +487,7 @@ export function LiveWorkspace({
       <div>
         <div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / OPERATOR WORKSPACE</div>
         <h1>Configure workload</h1>
-        <p>Sparse GEMM, blocked GEMM, dot product, and layer normalization are configured for backend execution. Other catalogue entries stay visible and refuse execution.</p>
+        <p>Operators and execution/generation capabilities are loaded from the backend catalogue. Baseline and candidate editor buffers are kept independent.</p>
       </div>
       <div className="heading-actions">
         <button className="button button-secondary" onClick={() => fileRef.current?.click()}><Upload size={15}/> Upload baseline</button>
@@ -471,6 +500,7 @@ export function LiveWorkspace({
       event.target.value = ''
     }}/>
 
+    {lab.operatorsError && <p role="alert">Operator catalogue error: {lab.operatorsError}</p>}
     {lab.error && <p role="alert">{lab.error}</p>}
     {uploadError && <p role="alert">{uploadError}</p>}
 
@@ -481,7 +511,7 @@ export function LiveWorkspace({
             <div className="editor-file">
               <FileCode2 size={15}/>
               <span>{activeTab === 'candidate' ? 'candidate.py' : (uploadedBaseline?.filename ?? baselineSource?.filename ?? 'baseline.py')}</span>
-              {lab.experiment && <i className="unsaved-dot"/>}
+              {((activeTab === 'candidate' && candidateDirty) || (activeTab === 'baseline' && baselineDirty)) && <i className="unsaved-dot"/>}
             </div>
             <div className="editor-controls">
               <button className="icon-button" aria-label="Copy source" onClick={() => void copySource()}><Copy size={14}/></button>
@@ -493,23 +523,50 @@ export function LiveWorkspace({
             <span className="editor-lang">PYTHON <i/></span>
           </div>
           {activeTab === 'candidate' ? (
-            <textarea className="code-editor" style={{ width: '100%', border: 'none', padding: 14, resize: 'vertical', fontFamily: 'var(--mono)' }} rows={12} value={candidate} onChange={event => setCandidate(event.target.value)} spellCheck={false}/>
+            <textarea
+              aria-label="Candidate source editor"
+              className="code-editor"
+              style={{ width: '100%', border: 'none', padding: 14, resize: 'vertical', fontFamily: 'var(--mono)' }}
+              rows={12}
+              value={candidate}
+              onChange={event => { setCandidate(event.target.value); setCandidateDirty(true) }}
+              spellCheck={false}
+            />
           ) : (
-            <pre className="code-editor" style={{ margin: 0, padding: 14, overflow: 'auto' }}>{storedBaseline || 'Save an experiment to view its stored baseline.'}</pre>
+            <textarea
+              aria-label="Baseline source editor"
+              className="code-editor"
+              style={{ width: '100%', border: 'none', padding: 14, resize: 'vertical', fontFamily: 'var(--mono)' }}
+              rows={12}
+              value={baselineDraft}
+              placeholder="Paste or upload baseline Python source. Editing here never alters the candidate buffer."
+              onChange={event => { setBaselineDraft(event.target.value); setBaselineDirty(true); setUploadedBaseline(null) }}
+              spellCheck={false}
+            />
           )}
           <div className="editor-status">
             <span><i/> {lab.experiment ? `Active: ${lab.experiment.name}` : 'No experiment saved yet'}</span>
-            <span>UTF-8 <i/> PYTHON</span>
+            <span>{activeTab === 'candidate' ? 'CANDIDATE BUFFER' : 'BASELINE BUFFER'} <i/> UTF-8</span>
           </div>
         </div>
 
         <div className="toolbar" style={{ marginTop: 12, flexWrap: 'wrap' }}>
-          <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => lab.saveCandidate(candidate)}>Save candidate</button>
-          <button className="button button-secondary" disabled={lab.busy || !lab.experiment || !candidate.trim()} onClick={() => lab.updateBaselineSource('baseline.py', candidate, 'editor')}>Update baseline</button>
+          <button className="button button-secondary" disabled={lab.busy || !lab.experiment || !candidate.trim()} onClick={async () => {
+            if (await lab.saveCandidate(candidate)) setCandidateDirty(false)
+          }}>Save candidate</button>
+          <button className="button button-secondary" disabled={lab.busy || !lab.experiment || !baselineDraft.trim()} onClick={async () => {
+            const filename = uploadedBaseline?.filename ?? baselineSource?.filename ?? 'baseline.py'
+            const origin = uploadedBaseline ? 'upload' : 'editor'
+            if (await lab.updateBaselineSource(filename, baselineDraft, origin)) {
+              setBaselineDirty(false)
+              setUploadedBaseline(null)
+            }
+          }}>Update baseline</button>
           <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.analyze(); go('AI Analysis') }}>Analyze with Agnes</button>
           <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={async () => {
             const saved = await lab.saveCandidate(candidate)
             if (!saved) return
+            setCandidateDirty(false)
             go('Execution Monitor')
             await lab.startRun()
           }}><Play size={15}/> {lab.busy ? 'Saving / running…' : 'Run &amp; verify'}</button>
@@ -528,10 +585,20 @@ export function LiveWorkspace({
           </select>
 
           <label className="field-label" htmlFor="ws-operator">Operator</label>
-          <select id="ws-operator" className="form-select" value={operatorId} onChange={event => { const nextId = event.target.value; setOperatorId(nextId); const next = lab.operators.find(item => item.id === nextId); if (!storedCandidate) setCandidate(candidateFor(next?.code)) }}>
-            {lab.operators.map(item => <option key={item.id} value={item.id}>{item.symbol} {item.name}{item.executable ? '' : ' · catalog only'}</option>)}
+          <select id="ws-operator" className="form-select" disabled={lab.operatorsLoading} value={operatorId} onChange={event => {
+            const nextId = event.target.value
+            setOperatorId(nextId)
+            const next = lab.operators.find(item => item.id === nextId)
+            // G-08: do not overwrite an edited candidate buffer when switching operators.
+            if (!candidateDirty && !storedCandidate) setCandidate(defaultSourceForOperator(next?.code))
+          }}>
+            {lab.operatorsLoading && <option value="">Loading operator catalogue…</option>}
+            {lab.operators.map(item => {
+              const cls = classifyOperator(item)
+              return <option key={item.id} value={item.id}>{item.symbol} {item.name}{cls.tier === 'generation_enabled' ? '' : ` · ${cls.label}`}</option>
+            })}
           </select>
-          {selected && <p className="field-hint">{selected.summary}</p>}
+          {selected && <p className="field-hint">{selected.summary} · {selectedClass?.reason}</p>}
 
           <label className="field-label" htmlFor="ws-name">Experiment name</label>
           <input id="ws-name" className="text-field" value={name} onChange={event => setName(event.target.value)}/>
@@ -573,7 +640,10 @@ export function LiveWorkspace({
 }
 
 export function LiveAnalysis({ lab, go }: { lab: Lab; go: Go }) {
-  const baselineFile = latestBaseline(lab.experiment?.sources ?? [])?.filename ?? 'candidate.py'
+  const baselineFile = latestBaseline(lab.experiment?.sources ?? [])?.filename ?? 'baseline.py'
+  const activeOp = lab.operators.find(item => item.id === lab.experiment?.operator_id)
+  const opClass = activeOp ? classifyOperator(activeOp) : null
+  const canGenerate = isGenerationEnabled(activeOp)
   const tokensText = lab.analysis?.prompt_tokens != null || lab.analysis?.completion_tokens != null
     ? `${lab.analysis.prompt_tokens ?? 0} in / ${lab.analysis.completion_tokens ?? 0} out`
     : 'Not returned'
@@ -582,10 +652,16 @@ export function LiveAnalysis({ lab, go }: { lab: Lab; go: Go }) {
     <div className="page-heading workspace-heading">
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>AGNES / AI ANALYSIS</div><h1>Kernel analysis</h1><p>Findings come from the server-side Agnes call. Every observation is an AI hypothesis until measured by the execution backend.</p></div>
       <div className="heading-actions">
-        <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.suggest() }}>{lab.busy ? 'Generating…' : 'Generate suggestion'}</button>
+        <button className="button button-secondary" disabled={lab.busy || !lab.experiment || !canGenerate} title={!canGenerate ? opClass?.reason : undefined} onClick={() => { void lab.suggest() }}>{lab.busy ? 'Generating…' : 'Generate suggestion'}</button>
         <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.analyze() }}><Zap size={15}/> {lab.busy ? 'Analyzing…' : 'Request analysis'}</button>
       </div>
     </div>
+
+    {lab.experiment && !canGenerate && opClass && (
+      <section className="panel" role="status" style={{ marginBottom: 14, borderColor: '#f59e0b', background: '#fffbeb' }}>
+        <p style={{ margin: 0 }}><b>AI generation disabled for {activeOp?.name ?? 'this operator'}:</b> {opClass.reason}</p>
+      </section>
+    )}
 
     {lab.error && <section className="panel" role="alert" style={{ marginBottom: 14 }}><p>{lab.error}</p></section>}
     {!lab.analysis && <section className="panel"><p>{lab.experiment ? 'No analysis stored for this session yet.' : 'Save an experiment before requesting analysis.'}</p></section>}
@@ -596,7 +672,7 @@ export function LiveAnalysis({ lab, go }: { lab: Lab; go: Go }) {
         <div className="metric"><div className="metric-top"><span>Model</span></div><div className="metric-value" style={{ fontSize: 18 }}>{lab.analysis.model}</div></div>
         <div className="metric metric-blue"><div className="metric-top"><span>Status &amp; duration</span></div><div className="metric-value" style={{ fontSize: 18 }}>Completed · {lab.analysis.duration_ms} ms</div></div>
         <div className="metric"><div className="metric-top"><span>Tokens consumed</span></div><div className="metric-value" style={{ fontSize: 18 }}>{tokensText}</div></div>
-        <div className="metric"><div className="metric-top"><span>Operator · Source</span></div><div className="metric-value" style={{ fontSize: 16 }}>{lab.experiment?.operator_name ?? 'Sparse GEMM'} · {baselineFile}</div></div>
+        <div className="metric"><div className="metric-top"><span>Operator · Source</span></div><div className="metric-value" style={{ fontSize: 16 }}>{lab.experiment?.operator_name ?? 'No active operator'} · {baselineFile}</div></div>
       </div>
 
       <div className="analysis-banner">
@@ -641,7 +717,7 @@ export function LiveAnalysis({ lab, go }: { lab: Lab; go: Go }) {
         )}
         <div className="toolbar">
           <button className="button button-primary" disabled={!lab.suggestion} onClick={() => go('Optimization Workspace')}>View optimization &amp; compare with baseline <ArrowRight size={14}/></button>
-          <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => lab.suggest()}>Generate another suggestion</button>
+          <button className="button button-secondary" disabled={lab.busy || !lab.experiment || !canGenerate} title={!canGenerate ? opClass?.reason : undefined} onClick={() => lab.suggest()}>Generate another suggestion</button>
         </div>
       </section>
     </>}
@@ -680,14 +756,20 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
 
   const isCurrentVersionReviewed = Boolean(lab.suggestion && lab.reviewState.source_id === lab.suggestion.source_id)
   const decision = isCurrentVersionReviewed ? lab.reviewState.decision : 'awaiting'
+  const reviewLoading = isCurrentVersionReviewed && lab.reviewState.loading
+  const reviewError = isCurrentVersionReviewed ? lab.reviewState.error : null
+  const invalidationReason = isCurrentVersionReviewed ? lab.reviewState.invalidationReason : null
 
   let lifecycleLabel = 'Awaiting review'
   let lifecycleTone: 'blue' | 'good' | 'warn' = 'blue'
   if (lab.run?.verification?.status === 'pass') { lifecycleLabel = 'Verification passed'; lifecycleTone = 'good' }
   else if (lab.run?.verification?.status === 'fail') { lifecycleLabel = 'Verification failed'; lifecycleTone = 'warn' }
   else if (lab.busy) { lifecycleLabel = 'Execution started'; lifecycleTone = 'blue' }
+  else if (reviewLoading) { lifecycleLabel = 'Checking review status…'; lifecycleTone = 'blue' }
   else if (decision === 'approved') { lifecycleLabel = 'Approved for execution'; lifecycleTone = 'good' }
   else if (decision === 'rejected') { lifecycleLabel = 'Rejected'; lifecycleTone = 'warn' }
+  else if (decision === 'stale') { lifecycleLabel = 'Approval stale — re-review required'; lifecycleTone = 'warn' }
+  else if (decision === 'unknown') { lifecycleLabel = 'Review status unavailable'; lifecycleTone = 'warn' }
 
   const copyText = async (text: string) => {
     try { await navigator.clipboard.writeText(text) } catch { /* ignore */ }
@@ -698,9 +780,9 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / REVIEW</div><h1>Optimization review</h1><p>Approval authorizes execution; it does not establish correctness. Changing the candidate requires re-approval.</p></div>
       <div className="heading-actions">
         <span className={`status status-${lifecycleTone}`} style={{ alignSelf: 'center', marginRight: 6 }}><i/>{lifecycleLabel}</span>
-        <button className="button button-secondary" disabled={!lab.suggestion || lab.busy} onClick={() => lab.review('rejected')}>Reject suggestion</button>
-        <button className="button button-primary" disabled={!lab.suggestion || lab.busy} onClick={() => lab.review('approved')}>Approve for a run</button>
-        {decision === 'approved' && (
+        <button className="button button-secondary" disabled={!lab.suggestion || lab.busy || reviewLoading} onClick={() => lab.review('rejected')}>Reject suggestion</button>
+        <button className="button button-primary" disabled={!lab.suggestion || lab.busy || reviewLoading} onClick={() => lab.review('approved')}>Approve for a run</button>
+        {decision === 'approved' && !reviewLoading && !reviewError && (
           <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.startRun(); go('Execution Monitor') }}><Play size={15}/> Run approved</button>
         )}
       </div>
@@ -722,9 +804,12 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
       <div>
         <b>Candidate review · {lifecycleLabel}</b>
         <span>
-          {decision === 'approved' && `Approved by ${lab.reviewState.reviewer ?? lab.displayName} for version ${lab.suggestion?.source_id.slice(0, 8)}. Ready for backend execution.`}
-          {decision === 'rejected' && `Rejected by ${lab.reviewState.reviewer ?? lab.displayName}. Execution is blocked until a new suggestion is generated and approved.`}
-          {decision === 'awaiting' && 'Inspect the line-level diff below and approve or reject before executing on the backend.'}
+          {reviewLoading && 'Checking persisted review status with the backend…'}
+          {!reviewLoading && decision === 'approved' && `Approved by ${lab.reviewState.reviewer ?? lab.displayName} for version ${lab.suggestion?.source_id.slice(0, 8)}. Ready for backend execution.`}
+          {!reviewLoading && decision === 'rejected' && `Rejected by ${lab.reviewState.reviewer ?? lab.displayName}. Execution is blocked until a new suggestion is generated and approved.`}
+          {!reviewLoading && decision === 'stale' && `${invalidationReason ?? 'Approval invalidated.'} Approve again to authorize execution.`}
+          {!reviewLoading && decision === 'unknown' && `Could not verify review status from the backend (${reviewError ?? 'request failed'}). Approval is withheld until confirmed.`}
+          {!reviewLoading && decision === 'awaiting' && 'Inspect the line-level diff below and approve or reject before executing on the backend.'}
         </span>
       </div>
       <span className="review-tag">{decision.toUpperCase()}</span>

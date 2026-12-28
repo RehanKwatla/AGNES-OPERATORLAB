@@ -204,16 +204,28 @@ def analysis_messages(*, operator: str, source: str, rows: int, cols: int, densi
     ]
 
 
-def suggestion_messages(*, operator: str, source: str) -> list[dict]:
+def suggestion_messages(*, operator: str, source: str, operator_code: str | None = None) -> list[dict]:
+    """Build operator-specific suggestion messages using the registered NS-2 prompt contracts."""
+    if operator_code and operator_code in OPERATOR_PROMPT_SPECS:
+        _version, messages = build_operator_generation_messages(operator_code, source=source)
+        return messages
+    normalized = operator.strip().lower()
+    for code, spec in OPERATOR_PROMPT_SPECS.items():
+        if normalized == code or normalized == code.replace("-", " "):
+            _version, messages = build_operator_generation_messages(code, source=source)
+            return messages
     return [
         {
             "role": "system",
             "content": (
-                "Propose one Python function named sparse_gemm(A, B) for SciPy CSR matrices. "
+                "Propose one optimized Python function matching the exact signature of the operator in <SOURCE_CODE>. "
                 "Respond with JSON only: {\"source\":\"...\"}. Do not claim a measured speedup."
             ),
         },
-        {"role": "user", "content": f"Operator: {operator}\nCurrent source:\n{source}"},
+        {
+            "role": "user",
+            "content": f"Operator: {operator}\n<SOURCE_CODE>\n{source}\n</SOURCE_CODE>",
+        },
     ]
 
 

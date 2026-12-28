@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { PixelField } from './PixelField'
 import { PixelEdge } from './PixelEdge'
+import { AUTHORITATIVE_OPERATOR_CATALOG, classifyOperator } from './operator-catalog'
 
 type Page = 'Landing'|'Dashboard'|'Projects'|'Operator Workspace'|'AI Analysis'|'Optimization Workspace'|'Execution Monitor'|'Verification Center'|'Benchmark Lab'|'Experiment History'|'Settings'
 const ORBIT_SIZE=33
@@ -66,7 +67,7 @@ function App() {
     else void lab.register(authEmail, authPassword, authName || 'Researcher')
   }
   if(page==='Landing') return <>
-    <Landing onLaunch={()=>openApp('Dashboard')} onWorkspace={(options)=>openApp('Operator Workspace', options)} catalog={lab.operators.map(item=>({name:item.name,group:item.category,detail:item.summary,tag:item.executable?item.tag:`${item.tag} · catalog only`,symbol:item.symbol}))}/>
+    <Landing onLaunch={()=>openApp('Dashboard')} onWorkspace={(options)=>openApp('Operator Workspace', options)} catalog={(lab.operators.length > 0 ? lab.operators : AUTHORITATIVE_OPERATOR_CATALOG).map(item=>{const cls=classifyOperator(item);return {name:item.name,group:item.category,detail:item.summary,tag:cls.tier==='generation_enabled'?item.tag:`${item.tag} · ${cls.label}`,symbol:item.symbol,executable:item.executable,generationEnabled:cls.tier==='generation_enabled',disabledReason:cls.reason}})}/>
     {authOpen && <AuthModal mode={authMode} setMode={setAuthMode} email={authEmail} setEmail={setAuthEmail} password={authPassword} setPassword={setAuthPassword} name={authName} setName={setAuthName} busy={lab.busy} error={lab.error} onClose={()=>setAuthOpen(false)} onSubmit={submitAuth} onDemo={()=>void lab.demoLogin()}/>}
   </>
 
@@ -102,23 +103,19 @@ function AuthModal({mode,setMode,email,setEmail,password,setPassword,name,setNam
   return <div className="modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)onClose()}}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><div className="modal-head"><div><small>OPERATORLAB</small><h2 id="auth-title">{mode==='login'?'Sign in':'Create account'}</h2></div><button className="icon-button" aria-label="Close dialog" onClick={onClose}><X size={17}/></button></div>{mode==='register'&&<><label className="field-label" htmlFor="auth-name">Name</label><input id="auth-name" className="text-field" value={name} onChange={event=>setName(event.target.value)}/></>}<label className="field-label" htmlFor="auth-email">Email</label><input id="auth-email" className="text-field" type="email" autoComplete="username" value={email} onChange={event=>setEmail(event.target.value)}/><label className="field-label" htmlFor="auth-password">Password</label><input id="auth-password" className="text-field" type="password" autoComplete={mode==='login'?'current-password':'new-password'} value={password} onChange={event=>setPassword(event.target.value)}/>{error&&<p role="alert">{error}</p>}<p className="field-hint">Want to explore right away? Use the demo account (connects to the seeded backend if running, or starts a local demo session).</p><div className="modal-actions"><button className="button button-secondary" type="button" disabled={busy} onClick={onDemo}>Use demo account</button><button className="button button-quiet" type="button" onClick={()=>setMode(mode==='login'?'register':'login')}>{mode==='login'?'Create account':'Use an existing account'}</button><button className="button button-primary" type="button" disabled={busy||!email||password.length<8} onClick={onSubmit}>{busy?'Please wait':'Continue'}</button></div></section></div>
 }
 
-const landingOps = [
-  {name:'Blocked GEMM',group:'Matrix',detail:'Cache-aware dense matrix multiplication',tag:'MATRIX · O(n³)',symbol:'▦'},
-  {name:'Sparse GEMM',group:'Matrix',detail:'Sparse matrix multiplication · CSR',tag:'SPARSE · CSR',symbol:'▤'},
-  {name:'Batched GEMM',group:'Matrix',detail:'Grouped matrix products across batches',tag:'BATCH · GPU',symbol:'▧'},
-  {name:'Tiled attention',group:'Neural',detail:'Memory-efficient scaled dot product',tag:'NEURAL · GPU',symbol:'◈'},
-  {name:'Flash attention',group:'Neural',detail:'Fused attention with tiled memory access',tag:'NEURAL · FUSED',symbol:'◉'},
-  {name:'Layer normalization',group:'Neural',detail:'Stable normalization across feature axes',tag:'NEURAL · VECTOR',symbol:'⊙'},
-  {name:'Radix-4 FFT',group:'Signal',detail:'Factorized fast Fourier transform',tag:'SIGNAL · O(n log n)',symbol:'⌁'},
-  {name:'2D FFT',group:'Signal',detail:'Separable transform for image workloads',tag:'SIGNAL · 2D',symbol:'▦'},
-  {name:'FIR convolution',group:'Signal',detail:'Windowed finite impulse response filter',tag:'SIGNAL · FIR',symbol:'∿'},
-  {name:'Tree reduction',group:'Vector',detail:'Parallel reduction with stable accumulation',tag:'VECTOR · SIMD',symbol:'⊞'},
-  {name:'Prefix scan',group:'Vector',detail:'Parallel inclusive and exclusive scan',tag:'VECTOR · SCAN',symbol:'⇶'},
-  {name:'Dot product',group:'Vector',detail:'Fused multiply and accumulate reduction',tag:'VECTOR · FMA',symbol:'·'},
-  {name:'Stencil 3D',group:'Stencil',detail:'Local neighborhood updates on a grid',tag:'STENCIL · 3D',symbol:'▧'},
-  {name:'Finite difference',group:'Stencil',detail:'Grid-based derivatives with fixed spacing',tag:'STENCIL · PDE',symbol:'▥'},
-  {name:'Laplacian 3D',group:'Stencil',detail:'3D second derivative over a voxel grid',tag:'STENCIL · 3D',symbol:'▦'},
-]
+const landingOps = AUTHORITATIVE_OPERATOR_CATALOG.map(item => {
+  const cls = classifyOperator(item)
+  return {
+    name: item.name,
+    group: item.category,
+    detail: item.summary,
+    tag: cls.tier === 'generation_enabled' ? item.tag : `${item.tag} · ${cls.label}`,
+    symbol: item.symbol,
+    executable: item.executable,
+    generationEnabled: cls.tier === 'generation_enabled',
+    disabledReason: cls.reason,
+  }
+})
 const demoQueries = ['Find the bottleneck in a 4096 × 4096 matrix multiply','Compare tiled and baseline attention kernels','Verify FFT output within 1e−6 tolerance','Optimize sparse CSR traversal for cache locality']
 const marqueeLogos: { name: string; icon: React.ReactNode }[] = [
   { name: 'Python', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true"><path d="M12 3H8.5A2.5 2.5 0 0 0 6 5.5V9h6v1.5H5.5A2.5 2.5 0 0 0 3 13v3.5A2.5 2.5 0 0 0 5.5 19H8v-3.5A2.5 2.5 0 0 1 10.5 13H15a2 2 0 0 0 2-2V5.5A2.5 2.5 0 0 0 14.5 3H12Z"/><circle cx="9.2" cy="6" r="0.9" fill="currentColor" stroke="none"/><path d="M12 21h3.5a2.5 2.5 0 0 0 2.5-2.5V15h-6v-1.5h6.5A2.5 2.5 0 0 0 21 11V7.5A2.5 2.5 0 0 0 18.5 5H16v3.5A2.5 2.5 0 0 1 13.5 11H9a2 2 0 0 0-2 2v5.5A2.5 2.5 0 0 0 9.5 21H12Z"/><circle cx="14.8" cy="18" r="0.9" fill="currentColor" stroke="none"/></svg> },
@@ -131,7 +128,7 @@ const marqueeLogos: { name: string; icon: React.ReactNode }[] = [
   { name: 'Eigen', icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true"><path d="M6 4H4v16h2M18 4h2v16h-2"/><path d="M8 9h8M8 15h8M12 9v6"/></svg> },
 ]
 
-function Landing({onLaunch,onWorkspace,catalog}:{onLaunch:()=>void,onWorkspace:(options?:{prompt?:string,operatorName?:string})=>void,catalog:{name:string,group:string,detail:string,tag:string,symbol:string}[]}) {
+function Landing({onLaunch,onWorkspace,catalog}:{onLaunch:()=>void,onWorkspace:(options?:{prompt?:string,operatorName?:string})=>void,catalog:{name:string,group:string,detail:string,tag:string,symbol:string,executable?:boolean,generationEnabled?:boolean,disabledReason?:string}[]}) {
   const [query,setQuery]=useState(''); const [queryIndex,setQueryIndex]=useState(0); const [typedPrompt,setTypedPrompt]=useState(''); const [filter,setFilter]=useState('All'); const [mobileOpen,setMobileOpen]=useState(false); const [notice,setNotice]=useState(''); const [activeStep,setActiveStep]=useState(0); const [orbitPaused,setOrbitPaused]=useState(false)
   const workflowSteps = [
     {cls:'s1',num:'01',label:'Configure workload',detail:'Define Sparse GEMM dimensions (m, k, n), sparsity density, random seed, and absolute tolerance atol.',x:118,y:148},
@@ -157,7 +154,7 @@ function Landing({onLaunch,onWorkspace,catalog}:{onLaunch:()=>void,onWorkspace:(
       </div><div className="lp-trusted"><span>BUILT FOR NUMERICAL WORKLOADS</span><div className="lp-marquee"><div className="lp-marquee-track">{[...marqueeLogos,...marqueeLogos].map((item,i)=><b key={`${item.name}-${i}`}>{item.icon}<span>{item.name}</span></b>)}</div></div></div><div className="lp-hero-bottom-rail"/>
     </section>
     <PixelEdge from="#0b21e2" to="#ffffff" />
-    <section className="lp-section lp-directory" id="operators"><div className="lp-container"><div className="lp-directory-head"><div><div className="lp-kicker">OPERATOR CATALOG</div><h2>Operators<br/>for real workloads</h2><div className="lp-metrics"><div><b>{cards.length}</b><span>Operator kernels</span></div><div><b>{cards.filter(item => !item.tag.includes('catalog only')).length}</b><span>Executable kernels</span></div></div><button className="lp-dark-button" onClick={()=>onWorkspace()}>Explore operators <ArrowUpRight size={15}/></button></div><div className="lp-operators"><div className="lp-filters">{['All','Matrix','Neural','Signal','Vector','Stencil'].map(f=><button className={filter===f?'active':''} onClick={()=>setFilter(f)} key={f}>{f}</button>)}</div><span className="lp-grid-critter" aria-hidden="true"/><div className="lp-op-grid">{visible.map(o=><button className="lp-op-card" key={o.name} onClick={()=>onWorkspace({operatorName:o.name})}><span className="lp-op-icon">{o.symbol}</span><span className="lp-op-copy"><b>{o.name}</b><small>{o.detail}</small><code>{o.tag}</code></span><ArrowUpRight size={15}/></button>)}</div><p className="lp-local-note">Same catalogue as the workspace. Sparse GEMM runs. The other entries stay visible and refuse execution.</p></div></div></div></section>
+    <section className="lp-section lp-directory" id="operators"><div className="lp-container"><div className="lp-directory-head"><div><div className="lp-kicker">OPERATOR CATALOG</div><h2>Operators<br/>for real workloads</h2><div className="lp-metrics"><div><b>{cards.length}</b><span>Operator kernels</span></div><div><b>{cards.filter(item => item.executable !== false && !item.tag.includes('catalog only')).length}</b><span>Executable kernels</span></div><div><b>{cards.filter(item => item.generationEnabled).length}</b><span>AI generation enabled</span></div></div><button className="lp-dark-button" onClick={()=>onWorkspace()}>Explore operators <ArrowUpRight size={15}/></button></div><div className="lp-operators"><div className="lp-filters">{['All','Matrix','Neural','Signal','Vector','Stencil'].map(f=><button className={filter===f?'active':''} onClick={()=>setFilter(f)} key={f}>{f}</button>)}</div><span className="lp-grid-critter" aria-hidden="true"/><div className="lp-op-grid">{visible.map(o=><button className="lp-op-card" key={o.name} title={o.disabledReason ?? o.detail} onClick={()=>onWorkspace({operatorName:o.name})}><span className="lp-op-icon">{o.symbol}</span><span className="lp-op-copy"><b>{o.name}</b><small>{o.detail}</small><code>{o.tag}</code></span><ArrowUpRight size={15}/></button>)}</div><p className="lp-local-note">Synchronized with the backend operator catalogue ({cards.filter(item => item.executable !== false && !item.tag.includes('catalog only')).length} executable, {cards.filter(item => item.generationEnabled).length} AI generation-enabled). Radix-4 FFT is executable with AI generation disabled; catalog-only entries refuse execution.</p></div></div></div></section>
     <section className="lp-section lp-workflow" id="workflow"><div className="lp-container"><div className="lp-kicker">A REPEATABLE ENGINEERING LOOP</div><h2>From workload to verified candidate</h2><div className="lp-orbit" onPointerMove={moveOrbit} onPointerLeave={event=>{resetOrbit(event);setOrbitPaused(false)}} onPointerEnter={()=>setOrbitPaused(true)}><div className="lp-rings"/><svg className="lp-orbit-svg" viewBox="0 0 800 445" fill="none" aria-hidden="true"><circle cx="400" cy="222.5" r="142" stroke="#d8dcff" strokeDasharray="3 7" className="lp-orbit-ring-spin"/><polygon points="118,148 185,328 660,314 620,118" className="lp-orbit-loop"/><g className="lp-orbit-sat-group"><rect x="539" y="219.5" width="6" height="6" fill="#0b21e2"/></g>{workflowSteps.map((step,idx)=><g key={step.num}><line x1="400" y1="222.5" x2={step.x} y2={step.y} className={`lp-orbit-ray ${activeStep===idx?'active':''}`}/><rect x={step.x-2.5} y={step.y-2.5} width="5" height="5" fill={activeStep===idx?'#0b21e2':'#c4c9dd'}/></g>)}</svg><div className="lp-globe" aria-hidden="true">{ORBIT_CELLS.map(cell=><i key={cell.i} className={cell.tone<0?'':`shade-${cell.tone}`}/>)}</div>{workflowSteps.map((step,idx)=><button type="button" key={step.num} className={`lp-step ${step.cls} ${activeStep===idx?'active':''}`} onClick={()=>setActiveStep(idx)} onFocus={()=>setOrbitPaused(true)} onBlur={()=>setOrbitPaused(false)}><b>{step.num}</b><span>{step.label}</span></button>)}</div><p className="lp-workflow-copy">{workflowSteps[activeStep].detail}<br/><button type="button" className="text-link" style={{marginTop:8,display:'inline-flex'}} onClick={()=>onWorkspace()}>Open {workflowSteps[activeStep].label.toLowerCase()} in workspace <ArrowRight size={13}/></button></p></div></section>
     <PixelEdge from="#ffffff" to="#0b21e2" />
     <section className="lp-section lp-three" id="benchmarks"><PixelField variant="band" /><div className="lp-container"><div className="lp-kicker">OPERATORLAB WORKFLOW</div><h2>Optimize in 3 steps</h2><div className="lp-three-grid">{[

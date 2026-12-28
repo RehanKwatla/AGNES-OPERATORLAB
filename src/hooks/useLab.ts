@@ -2,6 +2,13 @@ import { currentSuggestion, latestBaseline } from '../source-selection'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, api, type ActivityItem, type Analysis, type CandidateBatch, type CandidateDetail, type CompareRunsResponse, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type RunSummary, type ScalingSweepResponse, type Settings, type UsageSummary } from '../api/client'
 import { NUCLEUS_DEFAULTS, formatBatchError, getNucleusOperatorSpec, isActiveBatchStatus, isValidBatchResponse } from '../nucleus'
+import {
+  AUTHORITATIVE_OPERATOR_CATALOG,
+  type HydratedReviewState,
+  emptyReviewState,
+  isGenerationEnabled,
+  mapBackendReviewStatus,
+} from '../operator-catalog'
 
 const TOKEN_KEY = 'operatorlab-token'
 const EXPERIMENT_KEY = 'operatorlab-experiment'
@@ -38,23 +45,7 @@ function saveDemoProjects(projects: Project[]): Project[] {
   return projects
 }
 
-const DEMO_OPERATORS: Operator[] = [
-  { id: 'op-sparse-gemm', code: 'sparse-gemm', name: 'Sparse GEMM', category: 'Matrix', summary: 'Sparse matrix multiplication · CSR', tag: 'SPARSE · CSR', symbol: '▤', executable: true },
-  { id: 'op-blocked-gemm', code: 'blocked-gemm', name: 'Blocked GEMM', category: 'Matrix', summary: 'Cache-aware dense matrix multiplication', tag: 'MATRIX · O(n³)', symbol: '▦', executable: true },
-  { id: 'op-batched-gemm', code: 'batched-gemm', name: 'Batched GEMM', category: 'Matrix', summary: 'Grouped matrix products across batches', tag: 'BATCH · GPU', symbol: '▧', executable: false },
-  { id: 'op-tiled-attention', code: 'tiled-attention', name: 'Tiled attention', category: 'Neural', summary: 'Memory-efficient scaled dot product', tag: 'NEURAL · GPU', symbol: '◈', executable: false },
-  { id: 'op-flash-attention', code: 'flash-attention', name: 'Flash attention', category: 'Neural', summary: 'Fused attention with tiled memory access', tag: 'NEURAL · FUSED', symbol: '◉', executable: false },
-  { id: 'op-layer-normalization', code: 'layer-normalization', name: 'Layer normalization', category: 'Neural', summary: 'Stable normalization across feature axes', tag: 'NEURAL · VECTOR', symbol: '⊙', executable: true },
-  { id: 'op-radix-4-fft', code: 'radix-4-fft', name: 'Radix-4 FFT', category: 'Signal', summary: 'Factorized fast Fourier transform', tag: 'SIGNAL · O(n log n)', symbol: '⌁', executable: false },
-  { id: 'op-fft-2d', code: 'fft-2d', name: '2D FFT', category: 'Signal', summary: 'Separable transform for image workloads', tag: 'SIGNAL · 2D', symbol: '▦', executable: false },
-  { id: 'op-fir-convolution', code: 'fir-convolution', name: 'FIR convolution', category: 'Signal', summary: 'Windowed finite impulse response filter', tag: 'SIGNAL · FIR', symbol: '∿', executable: false },
-  { id: 'op-tree-reduction', code: 'tree-reduction', name: 'Tree reduction', category: 'Vector', summary: 'Parallel reduction with stable accumulation', tag: 'VECTOR · SIMD', symbol: '⊞', executable: false },
-  { id: 'op-prefix-scan', code: 'prefix-scan', name: 'Prefix scan', category: 'Vector', summary: 'Parallel inclusive and exclusive scan', tag: 'VECTOR · SCAN', symbol: '⇶', executable: false },
-  { id: 'op-dot-product', code: 'dot-product', name: 'Dot product', category: 'Vector', summary: 'Fused multiply and accumulate reduction', tag: 'VECTOR · FMA', symbol: '·', executable: true },
-  { id: 'op-stencil-3d', code: 'stencil-3d', name: 'Stencil 3D', category: 'Stencil', summary: 'Local neighborhood updates on a grid', tag: 'STENCIL · 3D', symbol: '▧', executable: false },
-  { id: 'op-finite-difference', code: 'finite-difference', name: 'Finite difference', category: 'Stencil', summary: 'Grid-based derivatives with fixed spacing', tag: 'STENCIL · PDE', symbol: '▥', executable: false },
-  { id: 'op-laplacian-3d', code: 'laplacian-3d', name: 'Laplacian 3D', category: 'Stencil', summary: '3D second derivative over a voxel grid', tag: 'STENCIL · 3D', symbol: '▦', executable: false },
-]
+const DEMO_OPERATORS: Operator[] = AUTHORITATIVE_OPERATOR_CATALOG
 
 const DEMO_BASELINE = `def sparse_gemm(A, B):\n    return A @ B\n`
 const DEMO_SUGGESTION = `def sparse_gemm(A, B):\n    # Ensure CSR format before SpGEMM\n    return A.tocsr() @ B.tocsr()\n`
@@ -120,13 +111,15 @@ export function useLab(notify: (message: string) => void) {
   const [displayName, setDisplayName] = useState('Signed out')
   const [projects, setProjects] = useState<Project[]>([])
   const [operators, setOperators] = useState<Operator[]>([])
+  const [operatorsLoading, setOperatorsLoading] = useState(true)
+  const [operatorsError, setOperatorsError] = useState<string | null>(null)
   const [history, setHistory] = useState<HistoryItem[]>([])
   const [activity, setActivity] = useState<ActivityItem[]>([])
   const [settings, setSettings] = useState<Settings | null>(null)
   const [experiment, setExperiment] = useState<Experiment | null>(null)
   const [analysis, setAnalysis] = useState<Analysis | null>(null)
   const [suggestion, setSuggestion] = useState<{ source_id: string; content: string } | null>(null)
-  const [reviewState, setReviewState] = useState<{ source_id: string; decision: 'awaiting' | 'approved' | 'rejected'; reviewer: string | null }>({ source_id: '', decision: 'awaiting', reviewer: null })
+  const [reviewState, setReviewState] = useState<HydratedReviewState>(() => emptyReviewState())
   const [candidateBatch, setCandidateBatch] = useState<CandidateBatch | null>(null)
   const [batchIntelligence, setBatchIntelligence] = useState<Record<string, unknown> | null>(null)
   const [selectedCandidate, setSelectedCandidate] = useState<CandidateDetail | null>(null)
@@ -195,11 +188,31 @@ export function useLab(notify: (message: string) => void) {
   }, [token])
 
   useEffect(() => {
-    api.operators().then(page => setOperators(page.items)).catch(() => setOperators([]))
+    let active = true
+    setOperatorsLoading(true)
+    setOperatorsError(null)
+    api.operators()
+      .then(page => {
+        if (!active) return
+        setOperators(page.items)
+        setOperatorsError(null)
+      })
+      .catch(cause => {
+        if (!active) return
+        setOperators([])
+        setOperatorsError(cause instanceof Error ? cause.message : 'Could not load the backend operator catalogue.')
+      })
+      .finally(() => {
+        if (active) setOperatorsLoading(false)
+      })
     api.health().then(res => {
+      if (!active) return
       setHealth('ok')
       setAgnesConfigured(typeof res.agnes_configured === 'boolean' ? res.agnes_configured : null)
-    }).catch(() => setHealth('offline'))
+    }).catch(() => {
+      if (active) setHealth('offline')
+    })
+    return () => { active = false }
   }, [])
 
   useEffect(() => {
@@ -216,7 +229,7 @@ export function useLab(notify: (message: string) => void) {
         setExperiment(null)
         setAnalysis(null)
         setSuggestion(null)
-        setReviewState({ source_id: '', decision: 'awaiting', reviewer: null })
+        setReviewState(emptyReviewState())
         setRun(null)
         setError('Your session expired. Sign in again to continue.')
         return
@@ -273,25 +286,30 @@ export function useLab(notify: (message: string) => void) {
 
   // W-02: hydrate human approval state from backend whenever active suggestion changes (survives page reload).
   useEffect(() => {
-    if (!token || token === DEMO_TOKEN || !suggestion?.source_id) return
+    const sourceId = suggestion?.source_id ?? ''
+    if (!token || token === DEMO_TOKEN || !sourceId) {
+      reviewSeqRef.current += 1
+      setReviewState(emptyReviewState(sourceId, false))
+      return
+    }
     const seq = ++reviewSeqRef.current
-    void api.reviewStatus(token, suggestion.source_id)
+    // Clear any stale decision immediately so a delayed response cannot display a previous candidate's approval.
+    setReviewState(emptyReviewState(sourceId, true))
+    void api.reviewStatus(token, sourceId)
       .then(status => {
         if (reviewSeqRef.current !== seq) return
-        const mapped: 'awaiting' | 'approved' | 'rejected' =
-          status.decision === 'approved' && status.approval_valid
-            ? 'approved'
-            : status.decision === 'rejected'
-              ? 'rejected'
-              : 'awaiting'
-        setReviewState({
-          source_id: status.source_id,
-          decision: mapped,
-          reviewer: status.approved_by_user_id ?? null,
-        })
+        setReviewState(mapBackendReviewStatus(status))
       })
-      .catch(() => {
-        // Leave current UI state unchanged if backend status check fails transiently.
+      .catch(err => {
+        if (reviewSeqRef.current !== seq) return
+        setReviewState({
+          source_id: sourceId,
+          decision: 'unknown',
+          reviewer: null,
+          invalidationReason: null,
+          loading: false,
+          error: err instanceof Error ? err.message : 'Could not verify review status from the backend.',
+        })
       })
   }, [token, suggestion?.source_id])
 
@@ -331,7 +349,7 @@ export function useLab(notify: (message: string) => void) {
   }, [token, experiment?.id, pollCandidateBatch])
 
   return {
-    token, displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, usageWindow, experimentRuns,
+    token, displayName, projects, operators, operatorsLoading, operatorsError, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, usageWindow, experimentRuns,
     candidateBatch, batchIntelligence, selectedCandidate, batchBusy, batchError,
     loadUsage: (window: '7d' | '30d' | '90d') => guard(async () => {
       setUsageWindow(window)
@@ -399,7 +417,7 @@ export function useLab(notify: (message: string) => void) {
       remember(result.access_token, result.user.display_name)
       notify('Account created')
     }),
-    logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); sessionStorage.removeItem(DEMO_PROJECTS_KEY); setToken(null); setProjects([]); setHistory([]); setActivity([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setReviewState({ source_id: '', decision: 'awaiting', reviewer: null }); setRun(null) },
+    logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); sessionStorage.removeItem(DEMO_PROJECTS_KEY); setToken(null); setProjects([]); setHistory([]); setActivity([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setReviewState(emptyReviewState()); setRun(null) },
     createProject: (name: string, description: string) => guard(async () => {
       if (!token) throw new Error('Sign in to create a project.')
       if (token === DEMO_TOKEN) {
@@ -538,7 +556,7 @@ export function useLab(notify: (message: string) => void) {
       setExperiment(updated)
       setAnalysis(null)
       setSuggestion(null)
-      setReviewState({ source_id: '', decision: 'awaiting', reviewer: null })
+      setReviewState(emptyReviewState())
       setRun(null)
       notify('Baseline source updated')
     }),
@@ -553,7 +571,7 @@ export function useLab(notify: (message: string) => void) {
       setExperiment(updated)
       const saved = currentSuggestion(updated.sources)
       setSuggestion(saved ? { source_id: saved.id, content: saved.content } : null)
-      setReviewState({ source_id: saved?.id ?? '', decision: 'awaiting', reviewer: null })
+      setReviewState(emptyReviewState(saved?.id ?? '', Boolean(saved?.id)))
       setRun(null)
       notify('Candidate saved. It is not verified until you run it.')
     }),
@@ -569,15 +587,17 @@ export function useLab(notify: (message: string) => void) {
     }),
     suggest: () => guard(async () => {
       if (!token || !experiment) return
+      const activeOp = (operators.length > 0 ? operators : DEMO_OPERATORS).find(item => item.id === experiment.operator_id)
+      if (!activeOp || !isGenerationEnabled(activeOp)) {
+        const reason = activeOp?.generation_disabled_reason ?? 'This operator is not enabled for AI candidate generation.'
+        throw new ApiError(422, 'unsupported_operator', reason)
+      }
       if (token === DEMO_TOKEN) {
-        setSuggestion({ source_id: `src-sug-${Date.now()}`, content: DEMO_SUGGESTION })
-        setReviewState({ source_id: '', decision: 'awaiting', reviewer: null })
-        notify('Suggestion stored (demo). Approval is not a correctness result.')
-        return
+        throw new Error('Sign in to the live backend API to generate AI suggestions for the selected operator.')
       }
       const nextSuggestion = await api.suggest(token, experiment.id)
       setSuggestion(nextSuggestion)
-      setReviewState({ source_id: nextSuggestion.source_id, decision: 'awaiting', reviewer: null })
+      setReviewState(emptyReviewState(nextSuggestion.source_id, true))
       await refresh()
       notify('Suggestion stored. Approval is not a correctness result.')
     }),
@@ -658,27 +678,38 @@ export function useLab(notify: (message: string) => void) {
       setExperiment(updated)
       const saved = currentSuggestion(updated.sources)
       setSuggestion(saved ? { source_id: saved.id, content: saved.content } : null)
-      setReviewState({ source_id: saved?.id ?? '', decision: 'awaiting', reviewer: null })
+      setReviewState(emptyReviewState(saved?.id ?? '', Boolean(saved?.id)))
       setRun(null)
       notify('Candidate loaded for human review. It is not verified until you run it.')
     },
     review: (decision: 'approved' | 'rejected') => guard(async () => {
       if (!token || !suggestion) return
       if (token === DEMO_TOKEN) {
-        setReviewState({ source_id: suggestion.source_id, decision, reviewer: displayName })
+        setReviewState({ source_id: suggestion.source_id, decision, reviewer: displayName, invalidationReason: null, loading: false, error: null })
         notify(decision === 'approved' ? 'Suggestion approved for a run (demo).' : 'Suggestion rejected (demo)')
         return
       }
+      const seq = ++reviewSeqRef.current
       await api.review(token, suggestion.source_id, decision)
-      setReviewState({ source_id: suggestion.source_id, decision, reviewer: displayName })
-      notify(decision === 'approved' ? 'Suggestion approved for a run. Approval is not a correctness result.' : 'Suggestion rejected')
+      // W-02: re-hydrate from backend persistence rather than trusting optimistic client state.
+      const verified = await api.reviewStatus(token, suggestion.source_id)
+      if (reviewSeqRef.current !== seq) return
+      setReviewState(mapBackendReviewStatus(verified))
+      notify(
+        verified.decision === 'approved' && verified.approval_valid
+          ? 'Suggestion approved for a run. Approval is not a correctness result.'
+          : verified.decision === 'rejected'
+            ? 'Suggestion rejected'
+            : 'Review state updated from backend.',
+      )
     }),
     startRun: () => guard(async () => {
       if (!token || !experiment) return
       if (token === DEMO_TOKEN) {
         const op = (operators.length > 0 ? operators : DEMO_OPERATORS).find(item => item.id === experiment.operator_id)
         if (op && !op.executable) {
-          throw new ApiError(422, 'operator_not_executable', `${op.name} is catalog-only. Sparse GEMM, blocked GEMM, dot product, and layer normalization can run.`)
+          const execNames = (operators.length > 0 ? operators : DEMO_OPERATORS).filter(item => item.executable).map(item => item.name).join(', ')
+          throw new ApiError(422, 'operator_not_executable', `${op.name} is catalog-only. Executable operators: ${execNames}.`)
         }
         throw new Error('This local demo session cannot execute Python source. Sign in to the backend demo account to run the candidate in the sandbox.')
       }

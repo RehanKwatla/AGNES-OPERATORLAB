@@ -62,7 +62,7 @@ export async function request<T>(
 }
 
 export type Project = { id: string; name: string; description: string; status: string; experiment_count: number; last_run_at: string | null }
-export type Operator = { id: string; code: string; name: string; category: string; summary: string; tag: string; symbol: string; executable: boolean }
+export type Operator = { id: string; code: string; name: string; category: string; summary: string; tag: string; symbol: string; complexity?: string; executable: boolean; generation_enabled?: boolean; generation_disabled_reason?: string | null }
 export type Source = { id: string; role: string; filename: string; content: string; origin: string; model_name: string | null; model_metadata: Record<string, unknown> | null }
 export type Experiment = { id: string; project_id: string; operator_id: string; operator_name: string; name: string; status: string; rows: number; cols: number; inner_dim: number; density: number | null; seed: number; atol: number; sources: Source[] }
 export type HistoryItem = { experiment_id: string; name: string; project_name: string; operator_name: string; status: string; run_id: string | null; run_status: string | null; verification_status: string | null; speedup: number | null; updated_at: string }
