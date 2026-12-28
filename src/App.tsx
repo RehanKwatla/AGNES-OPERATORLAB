@@ -42,6 +42,7 @@ function App() {
   const [toast,setToast] = useState('')
   const [initialPrompt,setInitialPrompt] = useState('')
   const [initialOperatorName,setInitialOperatorName] = useState('')
+  const [workspaceProjectId,setWorkspaceProjectId] = useState('')
   const showToast = (s:string) => { setToast(s); window.setTimeout(()=>setToast(''),2600) }
   const lab = useLab(showToast)
   const [authOpen,setAuthOpen] = useState(false)
@@ -50,7 +51,7 @@ function App() {
   const [authPassword,setAuthPassword] = useState('')
   const [authName,setAuthName] = useState('')
   const [pendingPage,setPendingPage] = useState<Page>('Dashboard')
-  const go = (p:Page) => { setPage(p); setMobileNav(false); window.scrollTo({top:0,behavior:'smooth'}) }
+  const go = (p:Page) => { if (p !== 'Operator Workspace') setWorkspaceProjectId(''); setPage(p); setMobileNav(false); window.scrollTo({top:0,behavior:'smooth'}) }
   const openApp = (next:Page, options?:{prompt?:string,operatorName?:string}) => {
     if (options?.prompt) setInitialPrompt(options.prompt)
     if (options?.operatorName) setInitialOperatorName(options.operatorName)
@@ -82,8 +83,9 @@ function App() {
       <header className="topbar"><div className="top-left"><button className="icon-button menu-button" aria-label="Open navigation" onClick={()=>setMobileNav(true)}><Menu size={19}/></button><div className="breadcrumbs"><span>Atlas Research</span><ChevronRight size={13}/><b>{page}</b></div></div><div className="top-actions"><div className="system-status"><i/>{lab.token==='demo-session'?'LOCAL DEMO':lab.health==='ok'?'API READY':lab.health==='offline'?'API OFFLINE':'CHECKING API'}</div><button className="top-avatar" onClick={()=>go('Settings')} aria-label="Account settings">{initials(lab.displayName)}</button></div></header>
       <div className="content-wrap">
         {page==='Dashboard'&&<LiveDashboard lab={lab} go={go}/>}
-        {page==='Projects'&&<LiveProjects lab={lab} go={go}/>}
-        {page==='Operator Workspace'&&<LiveWorkspace lab={lab} go={go} initialPrompt={initialPrompt} initialOperatorName={initialOperatorName} onClearInitial={()=>{setInitialPrompt('');setInitialOperatorName('')}}/>}
+        {lab.error && <p role="alert" className="panel">{lab.error}</p>}
+        {page==='Projects'&&<LiveProjects lab={lab} go={go} onOpenProject={id=>{setWorkspaceProjectId(id);go('Operator Workspace')}}/>}
+        {page==='Operator Workspace'&&<LiveWorkspace lab={lab} go={go} initialProjectId={workspaceProjectId} initialPrompt={initialPrompt} initialOperatorName={initialOperatorName} onClearInitial={()=>{setInitialPrompt('');setInitialOperatorName('');setWorkspaceProjectId('')}}/>}
         {page==='AI Analysis'&&<LiveAnalysis lab={lab} go={go}/>}
         {page==='Optimization Workspace'&&<LiveOptimization lab={lab} go={go}/>}
         {page==='Execution Monitor'&&<LiveExecution lab={lab} go={go}/>}
@@ -99,7 +101,7 @@ function App() {
 }
 
 function AuthModal({mode,setMode,email,setEmail,password,setPassword,name,setName,busy,error,onClose,onSubmit,onDemo}:{mode:'login'|'register',setMode:(mode:'login'|'register')=>void,email:string,setEmail:(value:string)=>void,password:string,setPassword:(value:string)=>void,name:string,setName:(value:string)=>void,busy:boolean,error:string,onClose:()=>void,onSubmit:()=>void,onDemo:()=>void}){
-  return <div className="modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)onClose()}}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><div className="modal-head"><div><small>OPERATORLAB</small><h2 id="auth-title">{mode==='login'?'Sign in':'Create account'}</h2></div><button className="icon-button" aria-label="Close dialog" onClick={onClose}><X size={17}/></button></div>{mode==='register'&&<><label className="field-label" htmlFor="auth-name">Name</label><input id="auth-name" className="text-field" value={name} onChange={event=>setName(event.target.value)}/></>}<label className="field-label" htmlFor="auth-email">Email</label><input id="auth-email" className="text-field" type="email" autoComplete="username" value={email} onChange={event=>setEmail(event.target.value)}/><label className="field-label" htmlFor="auth-password">Password</label><input id="auth-password" className="text-field" type="password" autoComplete={mode==='login'?'current-password':'new-password'} value={password} onChange={event=>setPassword(event.target.value)}/>{error&&<p role="alert">{error}</p>}<p className="field-hint">Want to explore right away? Use the demo account (connects to the seeded backend if running, or starts a local demo session).</p><div className="modal-actions"><button className="button button-secondary" type="button" disabled={busy} onClick={onDemo}>Use demo account</button><button className="button button-quiet" type="button" onClick={()=>setMode(mode==='login'?'register':'login')}>{mode==='login'?'Create account':'Use an existing account'}</button><button className="button button-primary" type="button" disabled={busy||!email||password.length<8} onClick={onSubmit}>{busy?'Please wait':'Continue'}</button></div></section></div>
+  return <div className="modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)onClose()}}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><div className="modal-head"><div><small>OPERATORLAB</small><h2 id="auth-title">{mode==='login'?'Sign in':'Create account'}</h2></div><button className="icon-button" aria-label="Close dialog" onClick={onClose}><X size={17}/></button></div>{mode==='register'&&<><label className="field-label" htmlFor="auth-name">Name</label><input id="auth-name" className="text-field" value={name} onChange={event=>setName(event.target.value)}/></>}<label className="field-label" htmlFor="auth-email">Email</label><input id="auth-email" className="text-field" type="email" autoComplete="username" value={email} onChange={event=>setEmail(event.target.value)}/><label className="field-label" htmlFor="auth-password">Password</label><input id="auth-password" className="text-field" type="password" autoComplete={mode==='login'?'current-password':'new-password'} value={password} onChange={event=>setPassword(event.target.value)}/>{error&&<p role="alert">{error}</p>}<p className="field-hint">Use the demo account to access the live workspace, create projects, and run experiments.</p><div className="modal-actions"><button className="button button-secondary" type="button" disabled={busy} onClick={onDemo}>Use demo account</button><button className="button button-quiet" type="button" onClick={()=>setMode(mode==='login'?'register':'login')}>{mode==='login'?'Create account':'Use an existing account'}</button><button className="button button-primary" type="button" disabled={busy||!email||password.length<8} onClick={onSubmit}>{busy?'Please wait':'Continue'}</button></div></section></div>
 }
 
 const landingOps = [
