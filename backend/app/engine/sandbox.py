@@ -1,12 +1,17 @@
 import json
+import logging
 import os
 import resource
+import shutil
 import signal
 import subprocess
 import sys
 import textwrap
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
+
+logger = logging.getLogger("operatorlab.sandbox")
 
 # The worker is a separate interpreter. It does not import the FastAPI application,
 # so database URLs and Agnes keys loaded by the parent are not on its module path.
@@ -224,52 +229,225 @@ def _cap_limit(resource_id: int, value: int) -> str:
     return last_error
 
 
-def _limits(memory_bytes: int, cpu_seconds: int, file_bytes: int, workdir: Path):
-    def apply() -> None:
-        lines = [
-            f"RLIMIT_AS={_cap_limit(resource.RLIMIT_AS, memory_bytes)}",
-            f"RLIMIT_CPU={_cap_limit(resource.RLIMIT_CPU, cpu_seconds)}",
-            f"RLIMIT_FSIZE={_cap_limit(resource.RLIMIT_FSIZE, file_bytes)}",
-        ]
-        (workdir / "limits.txt").write_text("\n".join(lines))
+def _limits(memory_bytes: int, cpu_seconds: int, file_bytes: int, workdir: Path, nofile: int = 256):
+    # Pre-open limits file descriptor before fork so preexec_fn never opens files under lowered RLIMIT_NOFILE.
+    limits_path = workdir / "limits.txt"
+    fd = os.open(str(limits_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 
-    return apply
+    def apply() -> None:
+        try:
+            lines = [
+                f"RLIMIT_AS={_cap_limit(resource.RLIMIT_AS, memory_bytes)}",
+                f"RLIMIT_CPU={_cap_limit(resource.RLIMIT_CPU, cpu_seconds)}",
+                f"RLIMIT_FSIZE={_cap_limit(resource.RLIMIT_FSIZE, file_bytes)}",
+                f"RLIMIT_NOFILE={_cap_limit(resource.RLIMIT_NOFILE, nofile)}",
+            ]
+            data = ("\n".join(lines) + "\n").encode("ascii", errors="replace")
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+
+    return apply, fd
 
 
 def _child_env(workdir: Path) -> dict[str, str]:
+    inside_bwrap = sys.platform.startswith("linux") and _bwrap_path() is not None and _isolation_policy() != "disabled"
+    home_dir = "/workspace" if inside_bwrap else str(workdir)
+    tmp_dir = "/tmp" if inside_bwrap else str(workdir)
     env = {
-        "PATH": os.environ.get("PATH", ""),
+        "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
         "PYTHONIOENCODING": "utf-8",
         "PYTHONUNBUFFERED": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
-        "TMPDIR": str(workdir),
-        "HOME": str(workdir),
-        "MPLCONFIGDIR": str(workdir),
+        "OPENBLAS_NUM_THREADS": "1",
+        "OMP_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+        "NUMEXPR_NUM_THREADS": "1",
+        "TMPDIR": tmp_dir,
+        "HOME": home_dir,
+        "MPLCONFIGDIR": tmp_dir,
     }
     return env
 
 
+def _isolation_policy() -> str:
+    raw = os.environ.get("SANDBOX_OS_ISOLATION", "").strip().lower()
+    if raw in {"required", "auto", "disabled"}:
+        return raw
+    try:
+        from app.config import get_settings
+
+        val = str(get_settings().sandbox_os_isolation).strip().lower()
+        if val in {"required", "auto", "disabled"}:
+            return val
+    except Exception:
+        pass
+    return "auto"
+
+
+def _bwrap_path() -> str | None:
+    return shutil.which("bwrap")
+
+
+def _bwrap_version(bwrap_bin: str) -> str | None:
+    try:
+        out = subprocess.check_output([bwrap_bin, "--version"], text=True, timeout=5.0, stderr=subprocess.DEVNULL)
+        return out.strip()
+    except Exception:
+        return None
+
+
+@lru_cache(maxsize=4)
+def _bwrap_runtime_available(bwrap_bin: str) -> bool:
+    """Probe namespace creation, which executable detection alone cannot establish."""
+    try:
+        result = subprocess.run(
+            [
+                bwrap_bin, "--unshare-net", "--unshare-pid", "--unshare-ipc",
+                "--unshare-uts", "--die-with-parent", "--new-session",
+                "--clearenv", "--ro-bind", "/", "/", "--proc", "/proc",
+                "--dev", "/dev", "/bin/true",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def sandbox_capabilities() -> dict[str, object]:
+    """Report actual detected OS isolation capabilities without guessing or faking support."""
+    bwrap_bin = _bwrap_path() if sys.platform.startswith("linux") else None
+    cgroup_v2 = Path("/sys/fs/cgroup/cgroup.controllers").exists() if sys.platform.startswith("linux") else False
+    cgroup_writable = os.access("/sys/fs/cgroup", os.W_OK) if cgroup_v2 else False
+    return {
+        "platform": sys.platform,
+        "policy": _isolation_policy(),
+        "backend": sandbox_backend(),
+        "bwrap_available": bwrap_bin is not None,
+        "bwrap_runtime_available": bool(bwrap_bin and _bwrap_runtime_available(bwrap_bin)),
+        "bwrap_version": _bwrap_version(bwrap_bin) if bwrap_bin is not None else None,
+        "cgroup_v2_available": cgroup_v2,
+        "cgroup_v2_writable": cgroup_writable,
+        "seccomp_bwrap_flag": bool(bwrap_bin is not None and _bwrap_has_seccomp(bwrap_bin)),
+    }
+
+
+def _bwrap_has_seccomp(bwrap_bin: str) -> bool:
+    try:
+        out = subprocess.check_output([bwrap_bin, "--help"], text=True, timeout=5.0, stderr=subprocess.STDOUT)
+        return "--seccomp" in out
+    except Exception:
+        return False
+
+
+def verify_sandbox_startup() -> dict[str, object]:
+    """Fail-closed startup check: raises RuntimeError if OS isolation is required but unavailable."""
+    caps = sandbox_capabilities()
+    if caps["policy"] == "required" and caps["backend"] in {"os-isolation-unavailable", "process-guard+rlimit", "subprocess-rlimit"}:
+        logger.error("sandbox_startup_check_failed backend=%s policy=%s", caps["backend"], caps["policy"])
+        raise RuntimeError(
+            f"SANDBOX_OS_ISOLATION=required, but backend '{caps['backend']}' does not provide OS-level isolation."
+        )
+    logger.info("sandbox_startup_check_passed backend=%s policy=%s", caps["backend"], caps["policy"])
+    return caps
+
+
 def _read_capped(path: Path, limit: int = 16384) -> str:
     with path.open("r", encoding="utf-8", errors="replace") as handle:
-        return handle.read(limit)
+        return handle.read(limit + 1)
 
 
 def sandbox_backend() -> str:
+    policy = _isolation_policy()
     if sys.platform == "darwin" and os.path.exists("/usr/bin/sandbox-exec"):
+        if policy == "disabled":
+            return "subprocess-rlimit-unisolated"
         return "sandbox-exec-deny-network+rlimit"
     if sys.platform.startswith("linux"):
+        bwrap_bin = _bwrap_path()
+        if policy != "disabled" and bwrap_bin is not None:
+            if _bwrap_runtime_available(bwrap_bin):
+                return "bubblewrap-unshare-net+pid+rlimit"
+            return "os-isolation-unavailable"
+        if policy == "required":
+            return "os-isolation-unavailable"
         return "process-guard+rlimit"
     return "subprocess-rlimit"
 
 
+def _build_bwrap_command(workdir: Path, harness_path: Path, bwrap_bin: str) -> list[str]:
+    cmd: list[str] = [
+        bwrap_bin,
+        "--unshare-net",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--tmpfs", "/tmp",
+    ]
+    # Minimal read-only system runtime allowlist (never bind-mount '/').
+    if Path("/usr").exists():
+        cmd.extend(["--ro-bind", "/usr", "/usr"])
+    for link_name in ("lib", "lib64", "bin", "sbin"):
+        p = Path("/") / link_name
+        if p.is_symlink():
+            target = os.readlink(p)
+            cmd.extend(["--symlink", target, f"/{link_name}"])
+        elif p.is_dir():
+            cmd.extend(["--ro-bind", str(p), str(p)])
+    # Mount only ld.so.cache if present (never expose full /etc).
+    ld_cache = Path("/etc/ld.so.cache")
+    if ld_cache.exists():
+        cmd.extend(["--ro-bind", str(ld_cache), str(ld_cache)])
+    # Mount virtualenv read-only if distinct from /usr.
+    prefix = Path(sys.prefix).resolve()
+    base_prefix = Path(sys.base_prefix).resolve()
+    if prefix != base_prefix and prefix.exists():
+        cmd.extend(["--ro-bind", str(prefix), str(prefix)])
+    # Bind ONLY the isolated job workspace as writable /workspace.
+    resolved_workdir = workdir.resolve()
+    cmd.extend(["--bind", str(resolved_workdir), "/workspace", "--chdir", "/workspace"])
+    # Re-inject strictly minimal non-secret environment variables after --clearenv.
+    for key, val in _child_env(workdir).items():
+        cmd.extend(["--setenv", key, val])
+    cmd.extend([sys.executable, "-I", f"/workspace/{harness_path.name}"])
+    return cmd
+
+
 def _command(workdir: Path, harness_path: Path) -> tuple[list[str], str]:
+    policy = _isolation_policy()
     command = [sys.executable, "-I", str(harness_path)]
     if sys.platform.startswith("linux"):
+        if policy == "disabled":
+            logger.warning("sandbox_isolation_disabled policy=disabled platform=linux")
+            return command, "process-guard+rlimit"
+        bwrap_bin = _bwrap_path()
+        if bwrap_bin is not None:
+            if not _bwrap_runtime_available(bwrap_bin):
+                raise RuntimeError("Bubblewrap is installed but namespace creation is unavailable. OS-isolated execution is blocked.")
+            return _build_bwrap_command(workdir, harness_path, bwrap_bin), "bubblewrap-unshare-net+pid+rlimit"
+        if policy == "required":
+            logger.error("sandbox_isolation_failed reason=bwrap_missing policy=required")
+            raise RuntimeError("OS isolation is required (SANDBOX_OS_ISOLATION=required), but bubblewrap (bwrap) is unavailable.")
+        logger.warning("sandbox_fallback_process_guard reason=bwrap_missing policy=auto")
         return command, "process-guard+rlimit"
     if sys.platform != "darwin" or not os.path.exists("/usr/bin/sandbox-exec"):
+        if policy == "required":
+            raise RuntimeError("OS isolation is required, but no supported OS sandbox backend is available on this platform.")
         return command, "subprocess-rlimit"
+    if policy == "disabled":
+        return command, "subprocess-rlimit-unisolated"
     repo = Path(__file__).resolve().parents[3]
     home = Path.home()
     denied = [
@@ -356,26 +534,31 @@ def run_worker(
     command, sandbox = _command(workdir, harness_path)
     stdout_path = workdir / "stdout.txt"
     stderr_path = workdir / "stderr.txt"
+    preexec, limits_fd = _limits(memory_bytes, max(1, int(timeout_seconds) + 1), 32 * 1024 * 1024, workdir)
     popen_kwargs = {
         "cwd": str(workdir),
         "env": _child_env(workdir),
         "text": True,
         "start_new_session": True,
-        "preexec_fn": _limits(memory_bytes, max(1, int(timeout_seconds) + 1), 32 * 1024 * 1024, workdir),
+        "preexec_fn": preexec,
+        "pass_fds": (limits_fd,),
     }
-    with stdout_path.open("w", encoding="utf-8", errors="replace") as stdout_handle, stderr_path.open(
-        "w", encoding="utf-8", errors="replace"
-    ) as stderr_handle:
-        popen_kwargs["stdout"] = stdout_handle
-        popen_kwargs["stderr"] = stderr_handle
-        process = subprocess.Popen(command, **popen_kwargs)
-        timed_out = False
-        try:
-            process.wait(timeout=timeout_seconds)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
+    try:
+        with stdout_path.open("w", encoding="utf-8", errors="replace") as stdout_handle, stderr_path.open(
+            "w", encoding="utf-8", errors="replace"
+        ) as stderr_handle:
+            popen_kwargs["stdout"] = stdout_handle
+            popen_kwargs["stderr"] = stderr_handle
+            process = subprocess.Popen(command, **popen_kwargs)
+            timed_out = False
+            try:
+                process.wait(timeout=timeout_seconds)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+    finally:
+        os.close(limits_fd)
     stdout = _sanitize(_read_capped(stdout_path), workdir)
     stderr = _sanitize(_read_capped(stderr_path), workdir)
     error_file = workdir / "worker_error.txt"

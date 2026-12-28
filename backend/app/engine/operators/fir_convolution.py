@@ -4,12 +4,14 @@ def fir_convolution(signal, kernel):
     """Scalar loop 1D FIR filter (mode='same'). This is the baseline, not the trusted reference."""
     n = signal.shape[0]
     k = kernel.shape[0]
-    half = k // 2
-    out = np.zeros(n, dtype=np.result_type(signal.dtype, kernel.dtype))
-    for i in range(n):
+    out_len = max(n, k)
+    start = (min(n, k) - 1) // 2
+    out = np.zeros(out_len, dtype=np.result_type(signal.dtype, kernel.dtype))
+    for i in range(out_len):
+        m = i + start
         acc = out.dtype.type(0)
         for j in range(k):
-            idx = i - j + half
+            idx = m - j
             if 0 <= idx < n:
                 acc = acc + signal[idx] * kernel[j]
         out[i] = acc

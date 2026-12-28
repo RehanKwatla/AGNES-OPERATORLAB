@@ -87,10 +87,17 @@ def health(db: Session = Depends(db_session)) -> dict:
         Redis.from_url(settings.redis_url).ping()
     except Exception as exc:
         raise AppError(503, "unavailable", "Database or Redis is unavailable.") from exc
+    from app.engine.sandbox import sandbox_capabilities
+
+    caps = sandbox_capabilities()
     return {
         "status": "ok",
         "agnes_configured": bool(settings.agnes_api_key.strip()),
         "rq_async": settings.rq_async,
+        "sandbox_backend": caps["backend"],
+        "sandbox_os_isolation_policy": caps["policy"],
+        "sandbox_bwrap_available": caps["bwrap_available"],
+        "sandbox_bwrap_runtime_available": caps["bwrap_runtime_available"],
     }
 
 

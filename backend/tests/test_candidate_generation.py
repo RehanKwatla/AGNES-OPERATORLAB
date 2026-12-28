@@ -19,7 +19,7 @@ def test_schema_validation_enforces_locked_constraints():
     req = CandidateGenerationRequest(source_code=BASELINE)
     assert req.top_p == 0.9
     assert req.temperature == 0.7
-    assert req.max_tokens == 1024
+    assert req.max_tokens == 4096
     assert req.num_candidates == 5
 
     with pytest.raises(ValidationError):
