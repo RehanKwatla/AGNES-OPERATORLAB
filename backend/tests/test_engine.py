@@ -208,11 +208,10 @@ def test_scipy_candidate_matches_the_reference_and_keeps_every_sample():
     assert report.candidate_source_sha256 != report.baseline_source_sha256
     assert report.environment["file_size_limit_bytes"] == 32 * 1024 * 1024
     assert report.environment["cpu_limit_seconds"] is not None
-    if report.environment["memory_limit_enforced"]:
-        assert report.environment["address_space_limit"] <= report.configuration["memory_bytes"]
-    else:
-        assert "RLIMIT_AS" in report.cases[0].resource_limits
-        assert report.cases[0].resource_limits["RLIMIT_AS"].startswith("unapplied")
+    assert report.environment["address_space_limit_enforced"] is True
+    assert report.environment["address_space_limit"] <= report.configuration["memory_bytes"]
+    assert report.environment["memory_limit_enforced"] is False
+    assert report.environment["cgroup_v2_per_job_enforcement_available"] is False
 
 
 def test_the_same_seed_reproduces_the_input_and_the_measured_error():

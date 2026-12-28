@@ -286,13 +286,25 @@ def local_verification() -> IsolationVerification:
         shutil.rmtree(probe_root, ignore_errors=True)
 
 
-def sandbox_capabilities() -> dict[str, object]:
+def sandbox_capabilities(
+    *, role: str | None = None, verification: IsolationVerification | None = None
+) -> dict[str, object]:
     """Report the exact local privilege profile, not remote provider readiness."""
     policy = _isolation_policy()
-    role = service_role()
-    verification = IsolationVerification("unverified", "delegated_to_worker") if role == "api" else local_verification()
+    role = role or service_role()
+    if verification is None:
+        verification = (
+            IsolationVerification("unverified", "delegated_to_worker")
+            if role == "api" else local_verification()
+        )
     available = policy != "disabled" and role != "api" and verification.status == "verified"
     cgroup_v2 = Path("/sys/fs/cgroup/cgroup.controllers").exists() if sys.platform.startswith("linux") else False
+    controller_file = Path("/sys/fs/cgroup/cgroup.controllers")
+    try:
+        controllers = sorted(controller_file.read_text(encoding="ascii").split()) if cgroup_v2 else []
+    except OSError:
+        controllers = []
+    cgroup_writable = cgroup_v2 and os.access("/sys/fs/cgroup", os.W_OK)
     return {
         "platform": sys.platform, "policy": policy, "role": role,
         "backend": worker_security.PROFILE_NAME if available else "os-isolation-unavailable",
@@ -304,7 +316,10 @@ def sandbox_capabilities() -> dict[str, object]:
         "verification": verification.as_dict(),
         "execution_available": None if role == "api" else available,
         "cgroup_v2_available": cgroup_v2,
-        "cgroup_v2_writable": cgroup_v2 and os.access("/sys/fs/cgroup", os.W_OK),
+        "cgroup_v2_writable": cgroup_writable,
+        "cgroup_v2_controllers": controllers,
+        "cgroup_v2_per_job_enforcement_available": False,
+        "cgroup_v2_per_job_enforcement_reason": "per_job_cgroups_not_implemented_or_verified",
     }
 
 
@@ -327,13 +342,17 @@ def verify_sandbox_startup(*, role: str | None = None) -> dict[str, object]:
         from app.config import get_settings
         if not get_settings().rq_async:
             raise RuntimeError("API-only sandbox role requires RQ_ASYNC=true.")
-        return sandbox_capabilities()
-    caps = sandbox_capabilities()
+        return sandbox_capabilities(
+            role=role,
+            verification=IsolationVerification("unverified", "delegated_to_worker"),
+        )
+    # One startup probe proves the configured worker profile is installable.
+    # Candidate launches still run their workload-specific D-1 probe below.
+    verification = local_verification()
+    caps = sandbox_capabilities(role=role, verification=verification)
     if policy == "required" or role == "worker":
-        try:
-            require_sandbox()
-        except SandboxUnavailable as exc:
-            raise RuntimeError(f"SANDBOX_OS_ISOLATION={policy}: {exc.details['reason']}") from exc
+        if verification.status != "verified":
+            raise RuntimeError(f"SANDBOX_OS_ISOLATION={policy}: {verification.reason}")
     logger.info("sandbox_startup policy=%s role=%s status=%s", policy, role, caps["verification"]["status"])
     return caps
 
@@ -384,8 +403,16 @@ def _verify_worker_configuration(
     execution_payload = "exec(compile(open('harness.py','rb').read(),'harness.py','exec'), {'__name__':'__main__'})"
     prefix = [sys.executable, "-I", "-c"]
     execution_argv = [*prefix, execution_payload]
-    probe_argv = [*prefix, worker_security.probe_payload()]
-    limits_fd = _limits(memory_bytes, cpu_seconds, 32 * 1024 * 1024, workdir, nofile)
+    probe_argv = [
+        *prefix,
+        worker_security.probe_payload(
+            memory_bytes=memory_bytes,
+            cpu_seconds=cpu_seconds,
+            file_bytes=file_bytes,
+            nofile=nofile,
+        ),
+    ]
+    limits_fd = _limits(memory_bytes, cpu_seconds, file_bytes, workdir, nofile)
     try:
         preexec = worker_security.make_preexec(
             workdir,
@@ -442,7 +469,14 @@ def _command(
     *,
     execution_context: tuple[object, ...] = (),
 ) -> tuple[list[str], str, dict[str, str], str]:
-    backend = require_sandbox()
+    # The only proof accepted for an actual candidate is the following probe
+    # built from this workload's exact environment, argv and resource profile.
+    policy = _isolation_policy()
+    if service_role() == "api":
+        raise SandboxUnavailable("execution_delegated_to_worker")
+    if policy == "disabled":
+        raise SandboxUnavailable("isolation_disabled")
+    backend = worker_security.PROFILE_NAME
     child_env = _child_env(workdir)
     workload_fingerprint = _workload_fingerprint(workdir)
     resource_context = execution_context or (512 * 1024 * 1024, 31, 32 * 1024 * 1024, 256)

@@ -16,42 +16,112 @@ class Comparison:
     has_nan: bool
     has_inf: bool
     detail: str
+    reference_has_nan: bool = False
+    reference_has_inf: bool = False
 
 
-def _as_float_array(value: np.ndarray) -> np.ndarray:
-    return np.asarray(value)
+def _flags(value: np.ndarray) -> tuple[bool, bool]:
+    if value.dtype.kind not in "fc":
+        return False, False
+    return bool(np.isnan(value).any()), bool(np.isinf(value).any())
 
 
-def compare(candidate: np.ndarray, reference: np.ndarray, *, atol: float, rtol: float, expected_dtype: str) -> Comparison:
-    candidate = _as_float_array(candidate)
-    reference = _as_float_array(reference)
-    shape_ok = candidate.shape == reference.shape
-    is_complex = np.issubdtype(reference.dtype, np.complexfloating) or np.issubdtype(candidate.dtype, np.complexfloating)
-    dtype_ok = (
-        np.issubdtype(candidate.dtype, np.complexfloating)
-        if is_complex
-        else np.issubdtype(candidate.dtype, np.floating) and candidate.dtype.name in {expected_dtype, "float64", "float32"}
+def compare(
+    candidate: np.ndarray,
+    reference: np.ndarray,
+    *,
+    atol: float,
+    rtol: float,
+    expected_dtype: str,
+    expected_shape: tuple[int, ...] | None = None,
+) -> Comparison:
+    candidate = np.asarray(candidate)
+    reference = np.asarray(reference)
+
+    try:
+        contract_dtype = np.dtype(expected_dtype)
+        contract_dtype_ok = contract_dtype.kind in "fc"
+    except (TypeError, ValueError):
+        contract_dtype = None
+        contract_dtype_ok = False
+
+    candidate_nan, candidate_inf = _flags(candidate)
+    reference_nan, reference_inf = _flags(reference)
+    shape_ok = candidate.shape == reference.shape and (
+        expected_shape is None
+        or (candidate.shape == expected_shape and reference.shape == expected_shape)
     )
-    is_num = np.issubdtype(candidate.dtype, np.floating) or np.issubdtype(candidate.dtype, np.complexfloating)
-    has_nan = bool(np.isnan(candidate).any()) if candidate.size and is_num else False
-    has_inf = bool(np.isinf(candidate).any()) if candidate.size and is_num else False
+    dtype_ok = (
+        contract_dtype_ok
+        and candidate.dtype == contract_dtype
+        and reference.dtype == contract_dtype
+    )
+
+    # Reference validity is independent of candidate equality. Matching NaNs
+    # or infinities can never establish correctness against a broken oracle.
+    if reference_nan or reference_inf:
+        return Comparison(
+            False, None, None, None, shape_ok, dtype_ok, candidate_nan,
+            candidate_inf, "Reference output contains NaN or infinity.",
+            reference_nan, reference_inf,
+        )
+    if candidate_nan or candidate_inf:
+        return Comparison(
+            False, None, None, None, shape_ok, dtype_ok, candidate_nan,
+            candidate_inf, "Candidate output contains NaN or infinity.",
+            reference_nan, reference_inf,
+        )
+    if not contract_dtype_ok:
+        return Comparison(
+            False, None, None, None, shape_ok, False, candidate_nan,
+            candidate_inf, "Expected output dtype is unsupported.",
+            reference_nan, reference_inf,
+        )
+    if reference.dtype != contract_dtype:
+        return Comparison(
+            False, None, None, None, shape_ok, False, candidate_nan,
+            candidate_inf,
+            f"Reference dtype {reference.dtype} does not match the {contract_dtype} output contract.",
+            reference_nan, reference_inf,
+        )
     if not shape_ok:
-        return Comparison(False, None, None, None, False, dtype_ok, has_nan, has_inf, "Output shape does not match the reference.")
-    if has_nan or has_inf:
-        return Comparison(False, None, None, None, True, dtype_ok, has_nan, has_inf, "Output contains NaN or infinity.")
-    if candidate.size == 0 and reference.size == 0:
-        return Comparison(True, 0.0, 0.0, 0.0, True, dtype_ok, False, False, "Both outputs are empty.")
-    if is_complex:
-        difference = np.abs(candidate.astype(np.complex128) - reference.astype(np.complex128))
-        reference_mag = np.abs(reference.astype(np.complex128))
+        return Comparison(
+            False, None, None, None, False, dtype_ok, candidate_nan,
+            candidate_inf, "Output shape does not match the operator contract.",
+            reference_nan, reference_inf,
+        )
+    if candidate.dtype != contract_dtype:
+        return Comparison(
+            False, None, None, None, True, False, candidate_nan,
+            candidate_inf,
+            f"Candidate dtype {candidate.dtype} does not match the {contract_dtype} output contract.",
+            reference_nan, reference_inf,
+        )
+    if candidate.size == 0:
+        return Comparison(
+            True, 0.0, 0.0, 0.0, True, True, False, False,
+            "Both outputs are empty and satisfy the operator contract.",
+            reference_nan, reference_inf,
+        )
+
+    if contract_dtype.kind == "c":
+        candidate_values = candidate.astype(np.complex128, copy=False)
+        reference_values = reference.astype(np.complex128, copy=False)
+        difference = np.abs(candidate_values - reference_values)
+        reference_mag = np.abs(reference_values)
     else:
-        difference = np.abs(candidate.astype(np.float64) - reference.astype(np.float64))
-        reference_mag = np.abs(reference.astype(np.float64))
+        candidate_values = candidate.astype(np.float64, copy=False)
+        reference_values = reference.astype(np.float64, copy=False)
+        difference = np.abs(candidate_values - reference_values)
+        reference_mag = np.abs(reference_values)
     passed_points = within_tolerance(difference, reference_mag, atol, rtol)
     denom = np.maximum(reference_mag, 1e-15)
     max_abs = float(np.max(difference))
     max_rel = float(np.max(difference / denom))
     mean_abs = float(np.mean(difference))
-    passed = bool(np.all(passed_points)) and dtype_ok and not has_nan and not has_inf
+    passed = bool(np.all(passed_points))
     detail = "Within tolerance." if passed else "At least one entry exceeds atol + rtol * abs(reference)."
-    return Comparison(passed, max_abs, max_rel, mean_abs, True, dtype_ok, False, False, detail)
+    return Comparison(
+        passed, max_abs, max_rel, mean_abs, True, True, False, False, detail,
+        reference_nan, reference_inf,
+    )

@@ -40,6 +40,8 @@ class CaseReport(BaseModel):
     dtype_ok: bool
     has_nan: bool
     has_inf: bool
+    reference_has_nan: bool = False
+    reference_has_inf: bool = False
     exit_code: int | None
     stdout: str
     stderr: str

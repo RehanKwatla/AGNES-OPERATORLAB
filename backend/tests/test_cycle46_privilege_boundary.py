@@ -50,7 +50,7 @@ def dot_product(a, b):
     os.write(2, (f"UID={os.geteuid()} GID={os.getegid()} "
                  f"CapEff={fields['CapEff']} CapPrm={fields['CapPrm']} "
                  f"CapBnd={fields['CapBnd']} CapAmb={fields['CapAmb']} "
-                 f"NoNewPrivs={fields['NoNewPrivs']}\n").encode())
+                 f"NoNewPrivs={fields['NoNewPrivs']} Seccomp={fields['Seccomp']}\n").encode())
     return np.dot(a, b)
 '''
 
@@ -99,6 +99,7 @@ def test_candidate_runs_nonroot_with_empty_capability_sets_and_no_new_privileges
         assert "CapBnd=0000000000000000" in result.stderr
         assert "CapAmb=0000000000000000" in result.stderr
         assert "NoNewPrivs=1" in result.stderr
+        assert "Seccomp=2" in result.stderr
     finally:
         if temp:
             temp.cleanup()
@@ -240,4 +241,42 @@ def test_restricted_worker_probe_and_execution_share_the_same_effective_profile(
     assert effective["execution_argv"][:-1] == effective["probe_argv"][:-1]
     assert effective["preexec_fn"] is not None
     assert effective["env"]["TMPDIR"] == str(tmp_path / "worker-tmp")
+
+
+def test_cgroup_v2_is_never_reported_as_per_job_enforced_without_implementation(monkeypatch):
+    monkeypatch.setenv("SANDBOX_OS_ISOLATION", "required")
+    monkeypatch.setenv("SANDBOX_SERVICE_ROLE", "combined")
+    caps = sandbox.sandbox_capabilities()
+    assert isinstance(caps["cgroup_v2_available"], bool)
+    assert isinstance(caps["cgroup_v2_writable"], bool)
+    assert "cgroup_v2_controllers" in caps
+    assert caps["cgroup_v2_per_job_enforcement_available"] is False
+    assert caps["cgroup_v2_per_job_enforcement_reason"] == "per_job_cgroups_not_implemented_or_verified"
+
+
+def test_worker_resource_limits_are_installed_and_reported_as_requested():
+    source = r'''
+import os, resource
+import numpy as np
+def dot_product(a, b):
+    values = (
+        resource.getrlimit(resource.RLIMIT_AS)[0],
+        resource.getrlimit(resource.RLIMIT_CPU)[0],
+        resource.getrlimit(resource.RLIMIT_FSIZE)[0],
+        resource.getrlimit(resource.RLIMIT_NOFILE)[0],
+    )
+    os.write(2, ('LIMITS=' + ','.join(map(str, values)) + '\n').encode())
+    return np.dot(a, b)
+'''
+    temp, result = _run(source)
+    try:
+        assert result.measurement_verified, result.stderr
+        assert "LIMITS=536870912,11,33554432,256" in result.stderr
+        assert result.resource_limits["RLIMIT_AS"] == "536870912"
+        assert result.resource_limits["RLIMIT_CPU"] == "11"
+        assert result.resource_limits["RLIMIT_FSIZE"] == "33554432"
+        assert result.resource_limits["RLIMIT_NOFILE"] == "256"
+    finally:
+        if temp:
+            temp.cleanup()
 

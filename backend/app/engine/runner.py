@@ -154,6 +154,33 @@ def _load_output(result: WorkerResult) -> np.ndarray | None:
         return None
 
 
+def _output_contract(matrix_format: str, input_path: Path) -> tuple[str, tuple[int, ...]]:
+    """Return the operator's output dtype and shape from its trusted inputs."""
+    with np.load(input_path, allow_pickle=False) as payload:
+        if matrix_format == "csr":
+            left_shape = tuple(int(value) for value in payload["a_shape"])
+            right_shape = tuple(int(value) for value in payload["b_shape"])
+            input_dtype = np.asarray(payload["a_data"]).dtype
+            return input_dtype.name, (left_shape[0], right_shape[1])
+        left = np.asarray(payload["a"])
+        right = np.asarray(payload["b"])
+    if matrix_format == "dense":
+        return left.dtype.name, (left.shape[0], right.shape[1])
+    if matrix_format == "vector":
+        return left.dtype.name, (1,)
+    if matrix_format in {"layer-norm", "scan"}:
+        return left.dtype.name, left.shape
+    if matrix_format == "reduction":
+        return left.dtype.name, (1,)
+    if matrix_format == "fft":
+        return "complex128", left.shape
+    if matrix_format == "fir":
+        return left.dtype.name, (max(left.size, right.size),)
+    if matrix_format == "fd":
+        return left.dtype.name, (max(0, left.size - 2),)
+    raise ValueError(f"No output contract for matrix format {matrix_format!r}.")
+
+
 def _run_case(
     *,
     workdir: Path,
@@ -172,6 +199,7 @@ def _run_case(
     timeout_seconds: float,
     memory_bytes: int,
 ) -> CaseReport:
+    expected_dtype, expected_shape = _output_contract(matrix_format, input_path)
     logs: list[str] = []
     errors: list[str] = []
     workers: dict[str, WorkerResult] = {}
@@ -207,9 +235,15 @@ def _run_case(
     comparison = None
     baseline_comparison = None
     if reference is not None and candidate is not None:
-        comparison = compare(candidate, reference, atol=atol, rtol=rtol, expected_dtype=dtype_name)
+        comparison = compare(
+            candidate, reference, atol=atol, rtol=rtol,
+            expected_dtype=expected_dtype, expected_shape=expected_shape,
+        )
     if reference is not None and baseline is not None:
-        baseline_comparison = compare(baseline, reference, atol=atol, rtol=rtol, expected_dtype=dtype_name)
+        baseline_comparison = compare(
+            baseline, reference, atol=atol, rtol=rtol,
+            expected_dtype=expected_dtype, expected_shape=expected_shape,
+        )
         if not baseline_comparison.passed:
             errors.append("[baseline] Baseline output does not match the trusted reference, so no speedup is reported.")
     if candidate_worker.consistent is False:
@@ -271,6 +305,8 @@ def _run_case(
         dtype_ok=False if comparison is None else comparison.dtype_ok,
         has_nan=False if comparison is None else comparison.has_nan,
         has_inf=False if comparison is None else comparison.has_inf,
+        reference_has_nan=False if comparison is None else comparison.reference_has_nan,
+        reference_has_inf=False if comparison is None else comparison.reference_has_inf,
         exit_code=exit_code,
         stdout="\n".join(logs)[:16384],
         stderr="\n".join(errors)[:16384],
@@ -498,10 +534,14 @@ def _run_operator(
         environment["sandbox"] = "unconfirmed"
     observed = {} if headline is None else headline.resource_limits
     address_space = observed.get("RLIMIT_AS", "")
-    memory_enforced = address_space.isdigit() and int(address_space) <= int(configuration["memory_bytes"])
-    environment["memory_limit_enforced"] = memory_enforced
+    address_space_enforced = address_space.isdigit() and int(address_space) <= int(configuration["memory_bytes"])
+    # RLIMIT_AS is an address-space cap, not a per-job resident-memory cgroup.
+    # Keep the stronger capability false until a delegated cgroup is created.
+    environment["address_space_limit_enforced"] = address_space_enforced
+    environment["memory_limit_enforced"] = False
     environment["address_space_limit"] = int(address_space) if address_space.isdigit() else None
-    environment["memory_limit_error"] = "" if memory_enforced else address_space
+    environment["memory_limit_error"] = "per_job_cgroup_unavailable"
+    environment["cgroup_v2_per_job_enforcement_available"] = False
     cpu_limit = observed.get("RLIMIT_CPU", "")
     file_limit = observed.get("RLIMIT_FSIZE", "")
     environment["cpu_limit_seconds"] = int(cpu_limit) if cpu_limit.isdigit() else None

@@ -21,6 +21,8 @@ def test_required_startup_and_auto_execution_fail_closed(monkeypatch, tmp_path):
         sandbox.verify_sandbox_startup()
     monkeypatch.setenv("SANDBOX_OS_ISOLATION", "auto")
     assert sandbox.verify_sandbox_startup()["execution_available"] is False
+    monkeypatch.setattr(sandbox, "_verify_worker_configuration", lambda *args, **kwargs: IsolationVerification("unavailable", "permission_denied", 1))
+    sandbox._prepare_worker_workspace(tmp_path)
     with pytest.raises(SandboxUnavailable) as error:
         sandbox._command(tmp_path, tmp_path / "harness.py")
     assert error.value.code == "sandbox_unavailable"
@@ -73,11 +75,54 @@ def test_worker_and_lifespan_refuse_startup(monkeypatch):
         asyncio.run(enter())
 
 
+def test_startup_runs_one_profile_probe_and_candidate_entry_has_its_own_exact_probe(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setenv("SANDBOX_SERVICE_ROLE", "combined")
+    monkeypatch.setenv("SANDBOX_OS_ISOLATION", "required")
+    monkeypatch.setattr(
+        sandbox,
+        "local_verification",
+        lambda: calls.append("startup") or IsolationVerification("verified", "profile_passed", 0),
+    )
+    caps = sandbox.verify_sandbox_startup()
+    assert caps["execution_available"] is True
+    assert calls == ["startup"]
+
+    monkeypatch.setattr(
+        sandbox,
+        "_verify_worker_configuration",
+        lambda *args, **kwargs: calls.append("exact_launch") or IsolationVerification("unavailable", "blocked", 1),
+    )
+    monkeypatch.setattr(sandbox, "require_sandbox", lambda: (_ for _ in ()).throw(AssertionError("configuration-only gate used")))
+    harness = tmp_path / "harness.py"
+    harness.write_text("pass", encoding="utf-8")
+    sandbox._prepare_worker_workspace(tmp_path)
+    with pytest.raises(SandboxUnavailable) as error:
+        sandbox._command(tmp_path, harness, execution_context=(64 * 1024 * 1024, 5, 1024 * 1024, 64))
+    assert error.value.details["reason"] == "blocked"
+    assert calls == ["startup", "exact_launch"]
+
+
+def test_api_role_startup_reports_delegation_without_local_execution_probe(monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setenv("SANDBOX_SERVICE_ROLE", "api")
+    monkeypatch.setenv("SANDBOX_OS_ISOLATION", "required")
+    settings = get_settings()
+    monkeypatch.setattr(settings, "rq_async", True)
+    monkeypatch.setattr(sandbox, "local_verification", lambda: (_ for _ in ()).throw(AssertionError("API must delegate")))
+    caps = sandbox.verify_sandbox_startup(role="api")
+    assert caps["role"] == "api"
+    assert caps["execution_available"] is None
+    assert caps["verification"]["reason"] == "delegated_to_worker"
+
+
 def test_rejected_report_never_claims_isolation(monkeypatch):
     from app.engine import runner
     monkeypatch.setenv("SANDBOX_SERVICE_ROLE", "combined")
     monkeypatch.setenv("SANDBOX_OS_ISOLATION", "auto")
     monkeypatch.setattr(sandbox, "local_verification", lambda: IsolationVerification("unavailable", "permission_denied", 1))
+    monkeypatch.setattr(sandbox, "_verify_worker_configuration", lambda *args, **kwargs: IsolationVerification("unavailable", "permission_denied", 1))
     report = runner.run_operator("dot-product", rows=3, cols=3, inner=3,
                                  candidate_source="def dot_product(a, b): return 0")
     assert report.execution_status == "rejected"

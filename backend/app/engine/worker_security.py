@@ -256,13 +256,17 @@ def security_profile_identity() -> tuple[object, ...]:
     )
 
 
-def probe_payload() -> str:
+def probe_payload(
+    *, memory_bytes: int | None = None, cpu_seconds: int | None = None,
+    file_bytes: int | None = None, nofile: int | None = None,
+) -> str:
     return r'''import ctypes, errno, fcntl, os, socket
 status = open('/proc/self/status', encoding='ascii').read().splitlines()
 fields = {line.split(':', 1)[0]: line.split(':', 1)[1].strip() for line in status if ':' in line}
 assert os.geteuid() == 65534 and os.getegid() == 65534, ('identity', os.geteuid(), os.getegid())
 assert int(fields['CapEff'], 16) == 0 and int(fields['CapPrm'], 16) == 0 and int(fields['CapAmb'], 16) == 0 and int(fields['CapBnd'], 16) == 0, ('caps', fields)
 assert fields['NoNewPrivs'] == '1', ('nnp', fields.get('NoNewPrivs'))
+assert fields.get('Seccomp') == '2', ('seccomp_filter_not_active', fields.get('Seccomp'))
 for fd in range(3, 256):
     try: fcntl.fcntl(fd, fcntl.F_GETFD)
     except OSError: pass
@@ -279,6 +283,22 @@ for path in ('/etc/passwd', '/etc/shadow', '/root/.env', '/var/run/docker.sock',
     else: raise AssertionError('path_visible:' + path)
 print('worker_security_profile=verified')
 '''
+    expected_limits = (memory_bytes, cpu_seconds, file_bytes, nofile)
+    if all(value is not None for value in expected_limits):
+        checks = (
+            ("RLIMIT_AS", "RLIMIT_AS", memory_bytes),
+            ("RLIMIT_CPU", "RLIMIT_CPU", cpu_seconds),
+            ("RLIMIT_FSIZE", "RLIMIT_FSIZE", file_bytes),
+            ("RLIMIT_NOFILE", "RLIMIT_NOFILE", nofile),
+        )
+        code = "import resource\n"
+        for display, symbol, expected in checks:
+            code += (
+                f"assert resource.getrlimit(resource.{symbol}) == ({expected}, {expected}), "
+                f"('{display}', resource.getrlimit(resource.{symbol}))\n"
+            )
+        return payload.replace("print('worker_security_profile=verified')", code + "print('worker_security_profile=verified')")
+    return payload
 
 
 def runtime_available() -> tuple[bool, str]:
