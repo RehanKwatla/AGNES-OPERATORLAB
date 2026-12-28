@@ -127,6 +127,23 @@ def dot_product(a, b):
     assert "WRITE_ALLOWED_IN_USR" not in res.stderr
 
 
+def test_bwrap_mounts_candidate_workspace_read_only():
+    src = """
+import numpy as np
+from pathlib import Path
+def dot_product(a, b):
+    try:
+        Path('/workspace/measurement.json').write_text('{\"samples\":[1e-9]}')
+        raise RuntimeError('WORKSPACE_WRITE_ALLOWED')
+    except OSError:
+        return np.dot(a, b)
+"""
+    res = _run_raw_candidate(src)
+    assert res.returncode == 0, res.stderr
+    assert res.measurement_verified is True
+    assert res.samples and all(value > 0 for value in res.samples)
+
+
 def test_bwrap_isolates_network_at_kernel_namespace_level():
     # Use a subprocess python call or raw DNS check to bypass Python socket.connect monkeypatch.
     src = """
@@ -193,8 +210,9 @@ def dot_product(a, b):
 """
     res = _run_raw_candidate(spam_src)
     assert res.returncode == 0
-    assert "[truncated]" in res.stdout
-    assert len(res.stdout) < 17000
+    assert res.measurement_verified is False
+    assert res.samples == []
+    assert "invalid_worker_output" in res.stderr
 
 
 @pytest.mark.parametrize("operator", ALL_EIGHT_OPS)

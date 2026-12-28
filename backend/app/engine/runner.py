@@ -1,4 +1,5 @@
 import hashlib
+import io
 import platform
 import uuid
 from pathlib import Path
@@ -11,7 +12,7 @@ from app.engine.benchmarking.statistics import runtime_improvement_percent, spee
 from app.engine.benchmarking.timer import DEVICE, TIMING_METHOD
 from app.engine.operators.layer_norm import EPS as LAYER_NORM_EPS
 from app.engine.operators.registry import get_operator
-from app.engine.sandbox import WorkerResult, run_worker, sandbox_backend
+from app.engine.sandbox import WorkerResult, run_worker, sandbox_backend, validate_worker_measurement
 from app.engine.isolation import SandboxUnavailable
 from app.engine.schemas import CaseReport, MemoryStats, OutputMeta, RunReport, SampleStats
 from app.engine.verification.comparator import compare
@@ -139,9 +140,18 @@ def _write_sparse(path: Path, case: MatrixCase) -> str:
 
 
 def _load_output(result: WorkerResult) -> np.ndarray | None:
-    if result.output_path is None or result.returncode != 0 or result.timed_out:
+    if result.output_bytes is None or result.returncode != 0 or result.timed_out:
         return None
-    return np.load(result.output_path)
+    try:
+        stream = io.BytesIO(result.output_bytes)
+        output = np.load(stream, allow_pickle=False)
+        if stream.tell() != len(result.output_bytes):
+            return None
+        if output.dtype.hasobject:
+            return None
+        return np.array(output, copy=True, order="C")
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 def _run_case(
@@ -204,6 +214,12 @@ def _run_case(
             errors.append("[baseline] Baseline output does not match the trusted reference, so no speedup is reported.")
     if candidate_worker.consistent is False:
         errors.append("[candidate] Two calls on the same input produced different outputs.")
+    measurement_integrity = all(
+        validate_worker_measurement(workers[role])
+        for role in ("reference", "baseline", "candidate")
+    )
+    if not measurement_integrity:
+        errors.append("[measurement] A worker measurement was incomplete or failed provenance validation; benchmark values are withheld.")
     all_exited = all(worker.returncode == 0 and not worker.timed_out for worker in workers.values())
     inconsistent = candidate_worker.consistent is False
     if any(worker.timed_out for worker in workers.values()):
@@ -218,12 +234,16 @@ def _run_case(
     else:
         execution_status = "succeeded" if all_exited else "failed"
         verification_status = "pass"
+    if not measurement_integrity:
+        execution_status = "failed"
+        verification_status = "error"
     baseline_matches = baseline_comparison is not None and baseline_comparison.passed
     publish_case = (
         execution_status == "succeeded"
         and verification_status == "pass"
         and baseline_matches
         and not inconsistent
+        and measurement_integrity
     )
     baseline_stats: SampleStats | None = None
     candidate_stats: SampleStats | None = None
@@ -265,6 +285,11 @@ def _run_case(
         runtime_improvement_percent=runtime_improvement_percent(baseline_median, candidate_median) if publish_case else None,
         input_sha256=input_sha256,
         resource_limits=candidate_worker.resource_limits or reference_worker.resource_limits,
+        measurement_method="host_wall_process",
+        measurement_verified=measurement_integrity,
+        reference_measurement_record_sha256=reference_worker.measurement_record_sha256,
+        baseline_measurement_record_sha256=baseline_worker.measurement_record_sha256,
+        candidate_measurement_record_sha256=candidate_worker.measurement_record_sha256,
     )
 
 

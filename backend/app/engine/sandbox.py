@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -8,9 +9,13 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
+import uuid
 from functools import lru_cache
 from dataclasses import dataclass
 from pathlib import Path
+
+import numpy as np
 
 from app.engine.isolation import IsolationVerification, SandboxUnavailable, probe_bubblewrap
 
@@ -25,11 +30,8 @@ HARNESS = textwrap.dedent(
     import io
     import json
     import os
-    import resource
     import socket
     import sys
-    import time
-    import tracemalloc
     from pathlib import Path
 
     import numpy as np
@@ -127,7 +129,6 @@ HARNESS = textwrap.dedent(
             left = payload["a"]
             right = payload["b"]
         lock_worker()
-        clock = time.perf_counter
         if job["role"] == "reference":
             if job["matrix_format"] == "csr":
                 function = reference_csr
@@ -150,39 +151,19 @@ HARNESS = textwrap.dedent(
         else:
             function = load_function(job["source_path"], job["entry_point"])
         output = to_dense(function(left, right))
-        again = to_dense(function(left, right))
-        consistent = bool(output.shape == again.shape and output.dtype == again.dtype and np.array_equal(output, again, equal_nan=True))
-        for _ in range(int(job["warmup"])):
-            function(left, right)
-        tracemalloc.start()
-        samples = []
-        try:
-            tracemalloc.reset_peak()
-            for _ in range(int(job["samples"])):
-                started = clock()
-                function(left, right)
-                samples.append(clock() - started)
-            _current, peak = tracemalloc.get_traced_memory()
-        finally:
-            tracemalloc.stop()
-        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        np.save(job["output_path"], output)
-        Path(job["metrics_path"]).write_text(json.dumps({
-            "samples": samples,
-            "warmup": int(job["warmup"]),
-            "peak_tracemalloc": int(peak),
-            "ru_maxrss": int(rss),
-            "shape": list(output.shape),
-            "dtype": str(output.dtype),
-            "nbytes": int(output.nbytes),
-            "consistent": bool(consistent),
-        }))
+        # stdout is an untrusted result channel. The host supervisor validates
+        # the complete NPY payload and never accepts child-reported timing.
+        np.save(sys.stdout.buffer, output, allow_pickle=False)
+        sys.stdout.buffer.flush()
 
     if __name__ == "__main__":
         try:
             main()
         except Exception as exc:
-            Path("worker_error.txt").write_text(type(exc).__name__ + ": " + str(exc))
+            try:
+                Path("worker_error.txt").write_text(type(exc).__name__ + ": " + str(exc))
+            except OSError:
+                pass
             raise
     '''
 )
@@ -214,6 +195,49 @@ class WorkerResult:
     consistent: bool | None
     resource_limits: dict[str, str]
     sandbox: str
+    output_bytes: bytes | None = None
+    measurement_id: str | None = None
+    measurement_method: str = "host_wall_process"
+    measurement_verified: bool = False
+    measurement_record_sha256: str | None = None
+    measurement_record: dict | None = None
+
+
+def _measurement_record_digest(record: dict) -> str:
+    return hashlib.sha256(
+        json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def validate_worker_measurement(result: WorkerResult) -> bool:
+    """Validate parent-issued measurement provenance before runner publication."""
+    record = result.measurement_record
+    if not result.measurement_verified or not isinstance(record, dict):
+        return False
+    if result.measurement_record_sha256 != _measurement_record_digest(record):
+        return False
+    if record.get("measurement_id") != result.measurement_id:
+        return False
+    if record.get("method") != "host_wall_process" or result.measurement_method != "host_wall_process":
+        return False
+    if record.get("sandbox_verified") is not True or record.get("sandbox") != result.sandbox:
+        return False
+    if record.get("failure") is not None or record.get("returncode") != 0 or record.get("timed_out") is not False:
+        return False
+    sample_ns = record.get("sample_ns")
+    requested = record.get("requested_samples")
+    if not isinstance(sample_ns, list) or not isinstance(requested, int) or len(sample_ns) != requested or requested < 1:
+        return False
+    if any(not isinstance(value, int) or isinstance(value, bool) or value <= 0 for value in sample_ns):
+        return False
+    expected = [value / 1_000_000_000 for value in sample_ns]
+    if result.samples != expected:
+        return False
+    if result.returncode != 0 or result.timed_out or result.output_bytes is None:
+        return False
+    if record.get("output_sha256") != hashlib.sha256(result.output_bytes).hexdigest():
+        return False
+    return True
 
 
 def _cap_limit(resource_id: int, value: int) -> str:
@@ -255,7 +279,7 @@ def _limits(memory_bytes: int, cpu_seconds: int, file_bytes: int, workdir: Path,
 
 def _child_env(workdir: Path) -> dict[str, str]:
     inside_bwrap = sys.platform.startswith("linux") and _bwrap_path() is not None and _isolation_policy() != "disabled"
-    home_dir = "/workspace" if inside_bwrap else str(workdir)
+    home_dir = "/tmp" if inside_bwrap else str(workdir)
     tmp_dir = "/tmp" if inside_bwrap else str(workdir)
     env = {
         "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
@@ -436,9 +460,11 @@ def _build_bwrap_commands(
     base_prefix = Path(sys.base_prefix).resolve()
     if prefix != base_prefix and prefix.exists():
         cmd.extend(["--ro-bind", str(prefix), str(prefix)])
-    # Bind ONLY the isolated job workspace as writable /workspace.
+    # Candidate code receives an immutable job workspace. Temporary writes go
+    # to the isolated tmpfs mounted at /tmp; no result or measurement record is
+    # placed in a candidate-writable directory.
     resolved_workdir = workdir.resolve()
-    cmd.extend(["--bind", str(resolved_workdir), "/workspace", "--chdir", "/workspace"])
+    cmd.extend(["--ro-bind", str(resolved_workdir), "/workspace", "--chdir", "/workspace"])
     # Re-inject strictly minimal non-secret environment variables after --clearenv.
     for key, val in child_env.items():
         cmd.extend(["--setenv", key, val])
@@ -574,88 +600,201 @@ def run_worker(
     if source is not None:
         source_path = workdir / f"{role}_impl.py"
         source_path.write_text(source)
-    output_path = workdir / f"{role}_output.npy"
-    metrics_path = workdir / f"{role}_metrics.json"
     job = {
         "role": role,
         "matrix_format": matrix_format,
         "entry_point": entry_point,
         "source_path": None if source_path is None else source_path.name,
         "input_path": input_path.name,
-        "output_path": output_path.name,
-        "metrics_path": metrics_path.name,
-        "warmup": warmup,
-        "samples": samples if role != "reference" else 1,
     }
-    if role == "reference":
-        job["warmup"] = 0
-        job["samples"] = 1
     (workdir / "job.json").write_text(json.dumps(job))
     stdout_path = workdir / "stdout.txt"
     stderr_path = workdir / "stderr.txt"
-    preexec, limits_fd = _limits(memory_bytes, max(1, int(timeout_seconds) + 1), 32 * 1024 * 1024, workdir)
+    requested_samples = 1 if role == "reference" else int(samples)
+    warmup_count = 0 if role == "reference" else int(warmup)
     resource_context = (memory_bytes, max(1, int(timeout_seconds) + 1), 32 * 1024 * 1024, 256)
-    try:
-        command, sandbox, child_env, workload_fingerprint = _command(
-            workdir,
-            harness_path,
-            execution_context=resource_context,
-        )
-        popen_kwargs = {
-            "cwd": str(workdir),
-            "env": child_env,
-            "text": True,
-            "start_new_session": True,
-            "preexec_fn": preexec,
-            "pass_fds": (limits_fd,),
-        }
-        with stdout_path.open("w", encoding="utf-8", errors="replace") as stdout_handle, stderr_path.open(
-            "w", encoding="utf-8", errors="replace"
-        ) as stderr_handle:
-            if _workload_fingerprint(workdir) != workload_fingerprint:
-                raise SandboxUnavailable("workload_changed_before_launch")
-            popen_kwargs["stdout"] = stdout_handle
-            popen_kwargs["stderr"] = stderr_handle
-            try:
-                process = subprocess.Popen(command, **popen_kwargs)
-            except OSError as exc:
-                raise SandboxUnavailable("provider_launch_failed") from exc
-            timed_out = False
-            try:
-                process.wait(timeout=timeout_seconds)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-    finally:
-        os.close(limits_fd)
-    stdout = _sanitize(_read_capped(stdout_path), workdir)
-    stderr = _sanitize(_read_capped(stderr_path), workdir)
-    error_file = workdir / "worker_error.txt"
-    if error_file.exists():
-        stderr = _sanitize(stderr + "\n" + error_file.read_text(), workdir)
-    if process.returncode != 0 and stderr.lstrip().startswith("bwrap:"):
-        raise SandboxUnavailable("namespace_launch_failed", process.returncode)
-    metrics = None
-    if metrics_path.exists() and not timed_out and process.returncode == 0:
-        metrics = json.loads(metrics_path.read_text())
-    return WorkerResult(
-        returncode=process.returncode,
-        stdout=stdout,
-        stderr=stderr,
-        samples=[] if metrics is None else [float(value) for value in metrics["samples"]],
-        warmup=0 if metrics is None else int(metrics["warmup"]),
-        peak_tracemalloc=None if metrics is None else int(metrics["peak_tracemalloc"]),
-        ru_maxrss=None if metrics is None else int(metrics["ru_maxrss"]),
-        shape=None if metrics is None else list(metrics["shape"]),
-        dtype=None if metrics is None else str(metrics["dtype"]),
-        nbytes=None if metrics is None else int(metrics["nbytes"]),
-        output_path=output_path if output_path.exists() else None,
-        timed_out=timed_out,
-        consistent=None if metrics is None else bool(metrics.get("consistent", True)),
-        resource_limits=_parse_limits(workdir / "limits.txt"),
-        sandbox=sandbox if process.returncode == 0 and not timed_out else "unconfirmed",
+    command, sandbox, child_env, workload_fingerprint = _command(
+        workdir,
+        harness_path,
+        execution_context=resource_context,
     )
+    measured_ns: list[int] = []
+    outputs = []
+    stderr = ""
+    failure: str | None = None
+    timed_out = False
+    final_returncode: int | None = None
+    iterations = [(False, index) for index in range(warmup_count)] + [
+        (True, index) for index in range(requested_samples)
+    ]
+
+    for is_measured, _index in iterations:
+        preexec, limits_fd = _limits(
+            memory_bytes,
+            max(1, int(timeout_seconds) + 1),
+            32 * 1024 * 1024,
+            workdir,
+        )
+        try:
+            if _workload_fingerprint(workdir) != workload_fingerprint:
+                failure = "workload_changed_before_launch"
+                break
+            popen_kwargs = {
+                "cwd": str(workdir),
+                "env": child_env,
+                "text": False,
+                "start_new_session": True,
+                "preexec_fn": preexec,
+                "pass_fds": (limits_fd,),
+            }
+            with stdout_path.open("wb") as stdout_handle, stderr_path.open("wb") as stderr_handle:
+                popen_kwargs["stdout"] = stdout_handle
+                popen_kwargs["stderr"] = stderr_handle
+                started_ns = time.perf_counter_ns()
+                try:
+                    process = subprocess.Popen(command, **popen_kwargs)
+                except OSError as exc:
+                    raise SandboxUnavailable("provider_launch_failed") from exc
+                try:
+                    process.wait(timeout=timeout_seconds)
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+                finished_ns = time.perf_counter_ns()
+            final_returncode = process.returncode
+        finally:
+            os.close(limits_fd)
+
+        stderr = _sanitize(_read_capped(stderr_path), workdir)
+        if timed_out:
+            failure = "worker_timeout"
+            break
+        if final_returncode != 0:
+            failure = f"worker_exit_{final_returncode}"
+            break
+        try:
+            output_bytes, output_array = _load_worker_output(stdout_path)
+        except Exception as exc:
+            failure = f"invalid_worker_output:{type(exc).__name__}"
+            break
+        if is_measured:
+            elapsed_ns = finished_ns - started_ns
+            if elapsed_ns <= 0:
+                failure = "invalid_host_measurement"
+                break
+            measured_ns.append(elapsed_ns)
+            outputs.append(output_array)
+
+    measurement_verified = (
+        failure is None
+        and len(measured_ns) == requested_samples
+        and len(outputs) == requested_samples
+        and all(value > 0 for value in measured_ns)
+    )
+    consistent = None
+    output_bytes = None
+    shape = dtype = nbytes = None
+    if outputs:
+        first = outputs[0]
+        consistent = all(
+            value.shape == first.shape
+            and value.dtype == first.dtype
+            and np.array_equal(value, first, equal_nan=True)
+            for value in outputs[1:]
+        )
+        last_bytes, last_array = _load_worker_output(stdout_path)
+        output_bytes = last_bytes
+        shape = list(last_array.shape)
+        dtype = str(last_array.dtype)
+        nbytes = int(last_array.nbytes)
+    if failure:
+        stderr = _sanitize(stderr + "\nmeasurement rejected: " + failure, workdir)
+        measurement_verified = False
+        measured_ns = []
+        outputs = []
+        output_bytes = None
+        shape = dtype = nbytes = None
+        consistent = None
+
+    measurement_id = uuid.uuid4().hex
+    source_digest = hashlib.sha256((source or "<trusted-reference>").encode("utf-8")).hexdigest()
+    input_digest = hashlib.sha256(input_path.read_bytes()).hexdigest()
+    output_digest = None if output_bytes is None else hashlib.sha256(output_bytes).hexdigest()
+    record = {
+        "measurement_id": measurement_id,
+        "method": "host_wall_process",
+        "sandbox": sandbox,
+        "sandbox_verified": measurement_verified,
+        "role": role,
+        "source_sha256": source_digest,
+        "input_sha256": input_digest,
+        "requested_samples": requested_samples,
+        "warmup": warmup_count,
+        "sample_ns": measured_ns,
+        "output_sha256": output_digest,
+        "returncode": final_returncode,
+        "timed_out": timed_out,
+        "failure": failure,
+    }
+    record_digest = _measurement_record_digest(record)
+    if not measurement_verified:
+        samples_seconds: list[float] = []
+    else:
+        samples_seconds = [value / 1_000_000_000 for value in measured_ns]
+    result = WorkerResult(
+        returncode=final_returncode,
+        stdout="",
+        stderr=stderr,
+        samples=samples_seconds,
+        warmup=warmup_count,
+        peak_tracemalloc=None,
+        ru_maxrss=None,
+        shape=shape,
+        dtype=dtype,
+        nbytes=nbytes,
+        output_path=None,
+        timed_out=timed_out,
+        consistent=consistent,
+        resource_limits=_parse_limits(workdir / "limits.txt"),
+        sandbox=sandbox if measurement_verified else "unconfirmed",
+        output_bytes=output_bytes,
+        measurement_id=measurement_id,
+        measurement_method="host_wall_process",
+        measurement_verified=measurement_verified,
+        measurement_record_sha256=record_digest,
+        measurement_record=record,
+    )
+    if result.measurement_verified and not validate_worker_measurement(result):
+        result.measurement_verified = False
+        result.samples = []
+        result.sandbox = "unconfirmed"
+    return result
+
+
+def _load_worker_output(path: Path):
+    import io
+    import numpy as np
+
+    limit = 32 * 1024 * 1024
+    with path.open("rb") as handle:
+        output_bytes = handle.read(limit + 1)
+    if len(output_bytes) > limit:
+        raise ValueError("worker output exceeds the byte limit")
+    if not output_bytes:
+        raise ValueError("worker output is empty")
+    stream = io.BytesIO(output_bytes)
+    output = np.load(stream, allow_pickle=False)
+    if stream.tell() != len(output_bytes):
+        raise ValueError("worker output has trailing data")
+    if output.dtype.hasobject or output.nbytes > limit or output.ndim > 4:
+        raise ValueError("worker output has an invalid type or shape")
+    if not (np.issubdtype(output.dtype, np.number) or np.issubdtype(output.dtype, np.bool_)):
+        raise ValueError("worker output dtype is not numeric")
+    return output_bytes, np.array(output, copy=True, order="C")
 
 
 def _parse_limits(path: Path) -> dict[str, str]:

@@ -53,8 +53,12 @@ def test_concurrent_bwrap_jobs_isolated_and_independent_timeout():
     ok_src = """
 import os, pathlib, numpy as np
 def dot_product(a, b):
-    # Each job writes a unique marker file; another job must never see it.
-    pathlib.Path("/workspace/job_secret.txt").write_text("job-private")
+    # Candidate workspaces are read-only; only isolated /tmp is writable.
+    try:
+        pathlib.Path("/workspace/job_secret.txt").write_text("job-private")
+        raise RuntimeError("WORKSPACE_WRITE_ALLOWED")
+    except OSError:
+        pass
     return np.dot(a, b)
 """
     hang_src = """
@@ -74,6 +78,7 @@ def dot_product(a, b):
         assert r.returncode == 0, r.stderr
         assert r.timed_out is False
         assert r.sandbox == "bubblewrap-unshare-net+pid+rlimit"
+        assert r.measurement_verified is True
     assert rh.timed_out is True
 
 

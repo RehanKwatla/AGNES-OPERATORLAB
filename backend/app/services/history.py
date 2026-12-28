@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import BenchmarkResult, Experiment, Operator, Project, Run, User, VerificationResult, Workspace
+from app.engine.benchmarking.provenance import has_trusted_run_measurement
 from app.repositories.access import text_match
 from app.schemas.history import ActivityItem, HistoryItem
 from app.models import ActivityLog
@@ -18,7 +19,16 @@ def list_history(db: Session, user: User, *, query: str | None, status: str | No
         .subquery()
     )
     statement = (
-        select(Experiment, Project.name, Operator.name, Run, VerificationResult.status, BenchmarkResult.speedup)
+        select(
+            Experiment,
+            Project.name,
+            Operator.name,
+            Run,
+            VerificationResult.status,
+            BenchmarkResult.speedup,
+            BenchmarkResult.timing_method,
+            VerificationResult.cases,
+        )
         .join(Project, Project.id == Experiment.project_id)
         .join(Workspace, Workspace.id == Project.workspace_id)
         .join(Operator, Operator.id == Experiment.operator_id)
@@ -35,8 +45,13 @@ def list_history(db: Session, user: User, *, query: str | None, status: str | No
     total = db.scalar(select(func.count()).select_from(statement.order_by(None).subquery())) or 0
     rows = db.execute(statement.order_by(Experiment.updated_at.desc()).limit(limit).offset(offset)).all()
     items = []
-    for experiment, project_name, operator_name, run, verification_status, speedup in rows:
-        published = speedup if verification_status == "pass" else None
+    for experiment, project_name, operator_name, run, verification_status, speedup, timing_method, cases in rows:
+        trusted = has_trusted_run_measurement(
+            timing_method,
+            cases,
+            None if run is None else run.execution_environment,
+        )
+        published = speedup if verification_status == "pass" and trusted else None
         items.append(
             HistoryItem(
                 experiment_id=experiment.id,
@@ -111,8 +126,17 @@ def compare_runs(db: Session, user: User, left_id: UUID, right_id: UUID) -> dict
     owned_run(db, user.id, right_id)
 
     def side(result) -> dict:
-        verified = result.verification is not None and result.verification.status == "pass"
         benchmark = result.benchmark
+        verified = (
+            result.verification is not None
+            and result.verification.status == "pass"
+            and benchmark is not None
+            and has_trusted_run_measurement(
+                benchmark.timing_method,
+                result.verification.cases,
+                result.run.execution_environment,
+            )
+        )
         return {
             "run_id": str(result.run.id),
             "execution_status": result.run.status,

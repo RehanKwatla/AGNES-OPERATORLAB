@@ -54,6 +54,11 @@ class CaseReport(BaseModel):
     runtime_improvement_percent: float | None
     input_sha256: str
     resource_limits: dict[str, str] = Field(default_factory=dict)
+    measurement_method: str = "host_wall_process"
+    measurement_verified: bool = False
+    reference_measurement_record_sha256: str | None = None
+    baseline_measurement_record_sha256: str | None = None
+    candidate_measurement_record_sha256: str | None = None
 
 
 class RunReport(BaseModel):
