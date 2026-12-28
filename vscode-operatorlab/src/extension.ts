@@ -55,7 +55,12 @@ function registerMcpProvider(context: vscode.ExtensionContext, auth: AuthService
     },
   }
 
-  context.subscriptions.push(lmAny.registerMcpServerDefinitionProvider('operatorlab.mcp', provider))
+  try {
+    context.subscriptions.push(lmAny.registerMcpServerDefinitionProvider('operatorlab.mcp', provider))
+  } catch (err) {
+    // Do not block extension activation if VS Code MCP provider registration is unsupported/undeclared
+    console.warn('AGNES MCP provider registration skipped:', err)
+  }
 }
 
 export function activate(context: vscode.ExtensionContext) {
@@ -415,9 +420,9 @@ export function activate(context: vscode.ExtensionContext) {
       } else if (action === 'checkConnection') {
         await refreshConnectionAndCatalog()
       } else if (action === 'signIn') {
-        await vscode.commands.executeCommand('operatorlab.signIn')
+        await runSignIn()
       } else if (action === 'signOut') {
-        await vscode.commands.executeCommand('operatorlab.signOut')
+        await runSignOut()
       } else if (action === 'openSettings') {
         await vscode.commands.executeCommand('workbench.action.openSettings', 'operatorlab')
       } else if (action === 'captureSelection') {
@@ -588,41 +593,46 @@ export function activate(context: vscode.ExtensionContext) {
     }
   }
 
-  registerMcpProvider(context, auth)
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand('operatorlab.signIn', async () => {
-      const email = await vscode.window.showInputBox({
-        prompt: 'AGNES OperatorLab email',
-        ignoreFocusOut: true,
-      })
-      if (!email) return
-      const password = await vscode.window.showInputBox({
-        prompt: 'AGNES OperatorLab password',
-        password: true,
-        ignoreFocusOut: true,
-      })
-      if (!password) return
-      try {
-        const res = await makeClient().login(email.trim(), password)
-        await auth.saveSession(res.access_token, res.user.email)
-        vscode.window.showInformationMessage(`Signed in to AGNES OperatorLab as ${res.user.email}.`)
-        await refreshPanel()
-        await refreshConnectionAndCatalog()
-      } catch (err) {
-        handleError(err)
-      }
-    }),
-  )
-
-  context.subscriptions.push(
-    vscode.commands.registerCommand('operatorlab.signOut', async () => {
-      await auth.clearSession()
-      vscode.window.showInformationMessage('Signed out of AGNES OperatorLab.')
+  const runSignIn = async () => {
+    const email = await vscode.window.showInputBox({
+      prompt: 'AGNES OperatorLab email',
+      ignoreFocusOut: true,
+    })
+    if (!email) return
+    const password = await vscode.window.showInputBox({
+      prompt: 'AGNES OperatorLab password',
+      password: true,
+      ignoreFocusOut: true,
+    })
+    if (!password) return
+    try {
+      const res = await makeClient().login(email.trim(), password)
+      await auth.saveSession(res.access_token, res.user.email)
+      vscode.window.showInformationMessage(`Signed in to AGNES OperatorLab as ${res.user.email}.`)
       await refreshPanel()
-      syncSidebar({ userEmail: undefined, projects: [], history: [], experiment: null })
-    }),
+      await refreshConnectionAndCatalog()
+    } catch (err) {
+      handleError(err)
+      syncSidebar({ lastError: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  const runSignOut = async () => {
+    await auth.clearSession()
+    vscode.window.showInformationMessage('Signed out of AGNES OperatorLab.')
+    await refreshPanel()
+    syncSidebar({ userEmail: undefined, projects: [], history: [], experiment: null })
+  }
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.signIn', runSignIn),
   )
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('operatorlab.signOut', runSignOut),
+  )
+
+  registerMcpProvider(context, auth)
 
   context.subscriptions.push(
     vscode.commands.registerCommand('operatorlab.analyzeCurrentFile', async () => {
