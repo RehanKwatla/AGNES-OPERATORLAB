@@ -80,3 +80,4 @@
 .project-card:after{left:4px;right:4px;bottom:-8px;height:7px}
 .project-card:hover:before,.project-card:hover:after{opacity:1}
 @media(prefers-reduced-motion:reduce){.analysis-banner:after{animation:none}}
+.modal-backdrop{background:rgba(5,5,11,.72)}

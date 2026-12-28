@@ -122,19 +122,19 @@ function AuthModal({mode,setMode,email,setEmail,password,setPassword,name,setNam
 const landingOps = [
   {name:'Blocked GEMM',group:'Matrix',detail:'Cache-aware dense matrix multiplication',tag:'MATRIX · O(n³)',symbol:'▦'},
   {name:'Sparse GEMM',group:'Matrix',detail:'Sparse matrix multiplication · CSR',tag:'SPARSE · CSR',symbol:'▤'},
-  {name:'Batched GEMM',group:'Matrix',detail:'Grouped matrix products across batches',tag:'BATCH · GPU',symbol:'▧'},
+  {name:'Batched GEMM',group:'Matrix',detail:'Grouped matrix products across batches',tag:'BATCH · GPU',symbol:'▨'},
   {name:'Tiled attention',group:'Neural',detail:'Memory-efficient scaled dot product',tag:'NEURAL · GPU',symbol:'◈'},
   {name:'Flash attention',group:'Neural',detail:'Fused attention with tiled memory access',tag:'NEURAL · FUSED',symbol:'◉'},
   {name:'Layer normalization',group:'Neural',detail:'Stable normalization across feature axes',tag:'NEURAL · VECTOR',symbol:'⊙'},
   {name:'Radix-4 FFT',group:'Signal',detail:'Factorized fast Fourier transform',tag:'SIGNAL · O(n log n)',symbol:'⌁'},
-  {name:'2D FFT',group:'Signal',detail:'Separable transform for image workloads',tag:'SIGNAL · 2D',symbol:'▦'},
+  {name:'2D FFT',group:'Signal',detail:'Separable transform for image workloads',tag:'SIGNAL · 2D',symbol:'▣'},
   {name:'FIR convolution',group:'Signal',detail:'Windowed finite impulse response filter',tag:'SIGNAL · FIR',symbol:'∿'},
   {name:'Tree reduction',group:'Vector',detail:'Parallel reduction with stable accumulation',tag:'VECTOR · SIMD',symbol:'⊞'},
   {name:'Prefix scan',group:'Vector',detail:'Parallel inclusive and exclusive scan',tag:'VECTOR · SCAN',symbol:'⇶'},
-  {name:'Dot product',group:'Vector',detail:'Fused multiply and accumulate reduction',tag:'VECTOR · FMA',symbol:'·'},
-  {name:'Stencil 3D',group:'Stencil',detail:'Local neighborhood updates on a grid',tag:'STENCIL · 3D',symbol:'▧'},
+  {name:'Dot product',group:'Vector',detail:'Fused multiply and accumulate reduction',tag:'VECTOR · FMA',symbol:'×'},
+  {name:'Stencil 3D',group:'Stencil',detail:'Local neighborhood updates on a grid',tag:'STENCIL · 3D',symbol:'▩'},
   {name:'Finite difference',group:'Stencil',detail:'Grid-based derivatives with fixed spacing',tag:'STENCIL · PDE',symbol:'▥'},
-  {name:'Laplacian 3D',group:'Stencil',detail:'3D second derivative over a voxel grid',tag:'STENCIL · 3D',symbol:'▦'},
+  {name:'Laplacian 3D',group:'Stencil',detail:'3D second derivative over a voxel grid',tag:'STENCIL · 3D',symbol:'∆'},
 ]
 const demoQueries = ['Find the bottleneck in a 4096 × 4096 matrix multiply','Compare tiled and baseline attention kernels','Verify FFT output within 1e−6 tolerance','Optimize sparse CSR traversal for cache locality']
 function Landing({onLaunch,onWorkspace}:{onLaunch:()=>void,onWorkspace:()=>void}) {
@@ -147,7 +147,7 @@ function Landing({onLaunch,onWorkspace}:{onLaunch:()=>void,onWorkspace:()=>void}
   const links=[['Operators','#operators'],['Workflow','#workflow'],['Benchmarks','#benchmarks'],['Docs','#docs']]
   return <div className="landing">
     <section className="lp-hero" id="top"><div className="lp-clouds" aria-hidden="true"/><header className="lp-header"><a className="lp-brand" href="#top" aria-label="AGNES OperatorLab home"><span className="lp-mark">▦</span><span><b>AGNES</b><small>OPERATORLAB</small></span></a><button className="lp-menu" onClick={()=>setMobileOpen(v=>!v)} aria-label="Toggle navigation">☰</button><nav className={mobileOpen?'lp-nav open':'lp-nav'}>{links.map(([label,href])=><a key={label} href={href} onClick={()=>setMobileOpen(false)}>{label}</a>)}</nav><button className="lp-launch" onClick={onLaunch}>Launch workspace <ArrowUpRight size={15}/></button></header>
-      <div className="lp-hero-content"><div className="lp-eyebrow"><i/> NUMERICAL OPERATOR OPTIMIZATION</div><h1>Better operators<br/>for <span className="lp-highlight">AI workloads</span></h1><p className="lp-subtitle">Find bottlenecks, compare optimized candidates, and verify numerical accuracy.</p><div className="lp-command-label">Start from your terminal</div><div className="lp-command"><code><span>$</span> agnes init --profile numerical-operator</code><button onClick={copy} aria-label="Copy setup command">{copied?<Check size={17}/>:<Copy size={16}/>}</button></div><div className="lp-tool-row"><span>Works with</span><b>⌘ Python</b><b>◈ NumPy</b><b>◇ PyTorch</b><b>⌬ CUDA</b></div>
+      <div className="lp-hero-content"><div className="lp-eyebrow"><i/> NUMERICAL OPERATOR OPTIMIZATION</div><h1>Better operators<br/>for <span className="lp-highlight">AI workloads</span></h1><p className="lp-subtitle">Find bottlenecks, compare optimized candidates, and verify numerical accuracy.</p><div className="lp-command-label">Start from your terminal</div><div className="lp-command"><code><span>$</span> agnes init --profile numerical-operator</code><button onClick={copy} aria-label="Copy setup command">{copied?<Check size={17}/>:<Copy size={16}/>}</button></div><div className="lp-tool-row"><span>Works with</span><b>Python</b><b>NumPy</b><b>PyTorch</b><b>CUDA</b></div>
         <form className="lp-search-frame" onSubmit={submit}><span className="lp-corner tl">+</span><span className="lp-corner tr">+</span><span className="lp-corner bl">+</span><span className="lp-corner br">+</span><div className="lp-search"><span className="lp-search-icon">⌁</span><input aria-label="Describe a numerical workload" value={query} onChange={e=>setQuery(e.target.value)} placeholder={typedPrompt||'Describe a numerical workload to optimize'}/><button aria-label="Preview workload"><ArrowRight size={19}/></button></div></form><div className="lp-try"><span>TRY A WORKLOAD</span>{['Matrix multiply','Attention kernel','FFT transform','Sparse reduction'].map((q,i)=><button key={q} onClick={()=>{setQuery(demoQueries[i]);setQueryIndex(i)}}>{q}</button>)}</div>
       </div><div className="lp-trusted"><span>BUILT FOR NUMERICAL WORKLOADS</span><div className="lp-marquee"><div className="lp-marquee-track">{['Python','NumPy','PyTorch','JAX','CUDA','OpenMP','Eigen','Python','NumPy','PyTorch','JAX','CUDA','OpenMP','Eigen'].map((s,i)=><b key={i}>{s}</b>)}</div></div></div><div className="lp-hero-bottom-rail"/>
     </section>
