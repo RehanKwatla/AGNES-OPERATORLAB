@@ -10,7 +10,7 @@ from app.config import get_settings
 from app.core.errors import AppError
 from app.core.security import decode_access_token
 from app.database import SessionLocal
-from app.mcp_server import mcp
+from app.mcp_server import mcp, reset_request_bearer_token, set_request_bearer_token
 from app.models import User
 
 
@@ -64,7 +64,11 @@ class _MCPAuthMiddleware:
                 return
         finally:
             db.close()
-        await self.asgi_app(scope, receive, send)
+        ctx_token = set_request_bearer_token(token)
+        try:
+            await self.asgi_app(scope, receive, send)
+        finally:
+            reset_request_bearer_token(ctx_token)
 
 
 @asynccontextmanager

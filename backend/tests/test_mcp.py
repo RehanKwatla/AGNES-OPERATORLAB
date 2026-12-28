@@ -194,3 +194,137 @@ def test_mcp_candidate_tools_success_auth_and_error_paths(monkeypatch):
     det = mcp_server.api_get_candidate_details("c-1", token="tok-123")
     assert det.is_error is False
     assert det.structured_content["candidate_id"] == "c-1"
+
+
+def test_mcp_workflow_tools_and_human_approval_gate(monkeypatch):
+    import asyncio
+    import httpx
+    from app import mcp_server
+
+    # Verify all Phase 2 tools are registered on the MCP server
+    tools = asyncio.run(mcp_server.mcp.list_tools())
+    names = {t.name for t in tools}
+    required = {
+        "check_backend",
+        "list_operators",
+        "create_experiment",
+        "analyze_code",
+        "suggest_optimization",
+        "submit_candidate",
+        "review_candidate",
+        "run_experiment",
+        "get_run_status",
+        "get_results",
+        "cancel_run",
+        "get_history",
+    }
+    assert required.issubset(names), f"Missing tools: {required - names}"
+
+    # Human confirmation invariant: approving without human_confirmed=True must fail
+    blocked = mcp_server.review_candidate("src-1", "approved", human_confirmed=False, token="tok")
+    assert blocked.is_error is True
+    assert "human confirmation required" in blocked.structured_content["error"].lower()
+
+    # Invalid decision rejected
+    bad_dec = mcp_server.review_candidate("src-1", "maybe", human_confirmed=True, token="tok")
+    assert bad_dec.is_error is True
+
+    # Catalog-only operator rejected on create_experiment
+    def fake_request_catalog(method, url, **kwargs):
+        if url.endswith("/api/v1/operators"):
+            return httpx.Response(200, json={"items": [{"id": "op-2", "code": "flash-attention", "executable": False}]})
+        return httpx.Response(404, json={"error": "unexpected"})
+
+    monkeypatch.setattr(httpx, "request", fake_request_catalog)
+    cat_rej = mcp_server.create_experiment(
+        name="Unsupported",
+        operator_code="flash-attention",
+        baseline_source="def f(): pass",
+        token="tok",
+    )
+    assert cat_rej.is_error is True
+    assert "catalog-only" in cat_rej.structured_content["error"].lower()
+
+    # Full happy-path + verification-failure speedup withholding + cancellation + disconnection
+    def fake_request_ok(method, url, **kwargs):
+        if url.endswith("/api/v1/health"):
+            return httpx.Response(200, json={"status": "ok", "agnes_configured": True})
+        if url.endswith("/api/v1/operators"):
+            return httpx.Response(200, json={"items": [{"id": "op-1", "code": "sparse-gemm", "executable": True}]})
+        if url.endswith("/api/v1/projects") and method == "GET":
+            return httpx.Response(200, json={"items": [{"id": "proj-1", "name": "Default"}]})
+        if url.endswith("/api/v1/experiments") and method == "POST":
+            return httpx.Response(201, json={"id": "exp-1", "operator_code": "sparse-gemm"})
+        if url.endswith("/api/v1/analysis/code"):
+            return httpx.Response(200, json={"ai_summary": "Loop bound", "measured": False})
+        if url.endswith("/api/v1/experiments/exp-1/suggestions"):
+            return httpx.Response(200, json={"source_id": "src-2", "content": "def sparse_gemm(A, B): return A @ B"})
+        if url.endswith("/api/v1/experiments/exp-1/candidate"):
+            return httpx.Response(200, json={"id": "exp-1", "sources": []})
+        if url.endswith("/api/v1/sources/src-2/review"):
+            return httpx.Response(200, json={"source_id": "src-2", "decision": "approved"})
+        if url.endswith("/api/v1/runs") and method == "POST":
+            return httpx.Response(201, json={"id": "run-1", "status": "queued"})
+        if url.endswith("/api/v1/runs/run-1/status"):
+            return httpx.Response(200, json={"id": "run-1", "status": "succeeded"})
+        if url.endswith("/api/v1/runs/run-fail/results"):
+            return httpx.Response(
+                200,
+                json={
+                    "run": {"id": "run-fail", "status": "succeeded"},
+                    "verification": {"status": "fail", "max_abs_error": 5.0},
+                    "benchmark": {"speedup": 99.0, "runtime_improvement_percent": 98.0},
+                },
+            )
+        if url.endswith("/api/v1/runs/run-1/cancel"):
+            return httpx.Response(200, json={"id": "run-1", "status": "failed"})
+        if url.endswith("/api/v1/history"):
+            return httpx.Response(200, json={"items": [{"experiment_id": "exp-1"}], "total": 1})
+        return httpx.Response(404, json={"error": "not found"})
+
+    monkeypatch.setattr(httpx, "request", fake_request_ok)
+
+    assert mcp_server.check_backend().is_error is False
+    created = mcp_server.create_experiment("Exp", "sparse-gemm", "def sparse_gemm(A, B): pass", token="tok")
+    assert created.is_error is False
+    assert created.structured_content["id"] == "exp-1"
+
+    analyzed = mcp_server.analyze_code(source_code="def sparse_gemm(A, B): pass", token="tok")
+    assert analyzed.is_error is False
+    assert analyzed.structured_content["measured"] is False
+
+    sug = mcp_server.suggest_optimization("exp-1", token="tok")
+    assert sug.is_error is False
+    assert sug.structured_content["requires_human_review"] is True
+
+    sub = mcp_server.submit_candidate("exp-1", "def sparse_gemm(A, B): return A @ B", token="tok")
+    assert sub.is_error is False
+
+    rev = mcp_server.review_candidate("src-2", "approved", human_confirmed=True, token="tok")
+    assert rev.is_error is False
+
+    run = mcp_server.run_experiment("exp-1", token="tok")
+    assert run.is_error is False
+
+    st = mcp_server.get_run_status("run-1", token="tok")
+    assert st.is_error is False
+
+    # Failed verification MUST withhold speedup even if benchmark object contained a number
+    fail_res = mcp_server.get_results("run-fail", token="tok")
+    assert fail_res.is_error is False
+    assert fail_res.structured_content["benchmark"]["speedup"] is None
+
+    can = mcp_server.cancel_run("run-1", token="tok")
+    assert can.is_error is False
+
+    hist = mcp_server.get_history(token="tok")
+    assert hist.is_error is False
+
+    # Backend disconnection handling
+    def raise_connect(*a, **k):
+        raise httpx.ConnectError("Connection refused")
+
+    monkeypatch.setattr(httpx, "request", raise_connect)
+    disc = mcp_server.check_backend()
+    assert disc.is_error is True
+    assert "connection refused" in disc.structured_content["error"].lower()
