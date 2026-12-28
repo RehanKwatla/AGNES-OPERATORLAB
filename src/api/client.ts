@@ -1,4 +1,6 @@
-const base = import.meta.env.VITE_API_URL ?? ''
+// Production requests use the same-origin /api rewrite in vercel.json.
+// A stale VITE_API_URL must not bypass that proxy and trigger browser CORS.
+const base = import.meta.env.DEV ? (import.meta.env.VITE_API_URL ?? '') : ''
 
 export class ApiError extends Error {
   status: number
