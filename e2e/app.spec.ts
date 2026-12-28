@@ -126,6 +126,7 @@ test.describe('G15-B: Demo workspace, catalog, G-08 isolation & Nucleus gating',
     )
     await page.goto('/')
     await page.getByRole('button', { name: /launch workspace/i }).first().click()
+    await expect(page.getByText(/requires a reachable API; offline demo sessions are not supported/i)).toBeVisible()
     await page.getByRole('button', { name: /use demo account/i }).click()
     await expect(page.getByRole('alert')).toContainText(/Backend offline in local E2E/i)
     expect(pageErrors).toEqual([])
@@ -162,8 +163,10 @@ test.describe('G15-B: Demo workspace, catalog, G-08 isolation & Nucleus gating',
     ])
     await expect(page.getByText(/Active: Radix-4 FFT E2E/i)).toBeVisible()
 
-    // Optimization Workspace: baseline must be radix4_fft (never sparse_gemm) and generation disabled
+    // Optimization Workspace: NucleusBatchPanel must be mounted & visible (DEF-G15-002),
+    // baseline must be radix4_fft (never sparse_gemm), and generation disabled
     await page.getByRole('button', { name: /Optimization Workspace/i }).first().click()
+    await expect(page.getByText(/Nucleus Sampling/i).first()).toBeVisible()
     await expect(page.getByText(/Operator not enabled for Nucleus Sampling/i)).toBeVisible()
     await expect(page.getByRole('button', { name: /Generate 5 candidates/i })).toBeDisabled()
     await expect(page.getByText(/def radix4_fft/i)).toBeVisible()
