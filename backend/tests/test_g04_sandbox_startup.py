@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+import sys
 from types import SimpleNamespace
 import subprocess
 
@@ -14,6 +15,14 @@ def reset_probe_cache():
     isolation.clear_probe_cache()
     yield
     isolation.clear_probe_cache()
+
+
+def probe_config(binary, *, env=None, suffix="candidate"):
+    env = env or {"PATH": "/usr/bin:/bin", "LANG": "C"}
+    prefix = [str(binary), "--unshare-net", "--unshare-pid", "--ro-bind", "/usr", "/usr"]
+    execution = [*prefix, sys.executable, "-I", "-c", suffix]
+    probe = [*prefix, sys.executable, "-I", "-c", "pass"]
+    return {"execution_argv": execution, "probe_argv": probe, "env": env}
 
 
 def test_missing_and_inaccessible_executable(tmp_path):
@@ -35,16 +44,17 @@ def test_probe_results_and_clean_environment(monkeypatch, tmp_path, outcome, sta
         calls.append((args, kwargs))
         return SimpleNamespace(returncode=outcome, stderr=b"Operation not permitted" if outcome == 1 else b"")
     monkeypatch.setattr(isolation.subprocess, "run", run)
-    verdict = isolation.probe_bubblewrap(str(binary))
+    config = probe_config(binary)
+    verdict = isolation.probe_bubblewrap(str(binary), **config)
     assert (verdict.status, verdict.reason, verdict.returncode) == (status, reason, code)
-    assert isolation.probe_bubblewrap(str(binary)) == verdict
+    assert isolation.probe_bubblewrap(str(binary), **config) == verdict
     assert len(calls) == 1
     args, kwargs = calls[0]
     assert "--unshare-net" in args and "--unshare-pid" in args
     assert kwargs["timeout"] == isolation.PROBE_TIMEOUT_SECONDS
     assert "PRIVATE_TEST_SECRET" not in kwargs["env"]
     binary.write_bytes(b"changed")
-    isolation.probe_bubblewrap(str(binary))
+    isolation.probe_bubblewrap(str(binary), **config)
     assert len(calls) == 2
 
 
@@ -60,7 +70,7 @@ def test_probe_exceptions(monkeypatch, tmp_path, error, reason):
     def fail(*args, **kwargs):
         raise error
     monkeypatch.setattr(isolation.subprocess, "run", fail)
-    verdict = isolation.probe_bubblewrap(str(binary))
+    verdict = isolation.probe_bubblewrap(str(binary), **probe_config(binary))
     assert verdict.status == "unavailable" and verdict.reason == reason
     assert verdict.returncode is None
 

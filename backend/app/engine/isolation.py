@@ -1,10 +1,13 @@
 """Bounded runtime capability checks for the local execution provider."""
 from dataclasses import asdict, dataclass
+import hashlib
+import json
 import os
+import platform
 import subprocess
 import threading
 import time
-from typing import Literal
+from typing import Literal, Mapping, Sequence
 
 from app.core.errors import AppError
 
@@ -30,7 +33,7 @@ class IsolationVerification:
 
 
 _cache_lock = threading.Lock()
-_cache: dict[str, tuple[float, tuple | None, IsolationVerification]] = {}
+_cache: dict[str, tuple[float, IsolationVerification]] = {}
 
 
 def clear_probe_cache() -> None:
@@ -38,28 +41,112 @@ def clear_probe_cache() -> None:
         _cache.clear()
 
 
-def probe_bubblewrap(binary: str | None) -> IsolationVerification:
-    if binary is None:
-        return IsolationVerification("unavailable", "executable_missing")
+def _process_context() -> tuple[object, ...]:
+    """Include host privilege and kernel state that changes namespace capability."""
+    status_values: dict[str, str] = {}
+    try:
+        with open("/proc/self/status", encoding="ascii") as status:
+            for line in status:
+                key, _, value = line.partition(":")
+                if key in {"CapEff", "CapBnd", "NoNewPrivs", "Seccomp"}:
+                    status_values[key] = value.strip()
+    except OSError:
+        pass
+    try:
+        with open("/proc/self/limits", encoding="ascii") as limits:
+            process_limits = limits.read()
+    except OSError:
+        process_limits = "unavailable"
+    return (
+        platform.system(), platform.release(), platform.machine(),
+        getattr(os, "geteuid", lambda: None)(), getattr(os, "getegid", lambda: None)(),
+        tuple(sorted(getattr(os, "getgroups", lambda: [])())),
+        tuple(sorted(status_values.items())),
+        process_limits,
+    )
+
+
+def _binary_identity(binary: str) -> tuple[int, ...] | None:
     try:
         stat = os.stat(binary)
-        identity = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_mode)
-    except FileNotFoundError:
-        return IsolationVerification("unavailable", "executable_missing")
+        return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns,
+                stat.st_mode, stat.st_uid, stat.st_gid)
     except OSError:
+        return None
+
+
+def _binary_digest(binary: str) -> str | None:
+    digest = hashlib.sha256()
+    try:
+        with open(binary, "rb") as executable:
+            for chunk in iter(lambda: executable.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _fingerprint(
+    binary: str,
+    execution_argv: Sequence[str],
+    probe_argv: Sequence[str],
+    env: Mapping[str, str],
+    context: Sequence[object],
+) -> str:
+    payload = {
+        "binary": os.path.realpath(binary),
+        "binary_identity": _binary_identity(binary),
+        "binary_sha256": _binary_digest(binary),
+        "execution_argv": list(execution_argv),
+        "probe_argv": list(probe_argv),
+        "env": sorted((str(key), str(value)) for key, value in env.items()),
+        "process_context": _process_context(),
+        "sandbox_context": list(context),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def probe_bubblewrap(
+    binary: str | None,
+    *,
+    execution_argv: Sequence[str] | None = None,
+    probe_argv: Sequence[str] | None = None,
+    env: Mapping[str, str] | None = None,
+    context: Sequence[object] = (),
+) -> IsolationVerification:
+    """Probe the exact effective launch configuration with only its payload replaced.
+
+    ``execution_argv`` and ``probe_argv`` must be produced by the same command
+    builder. The complete execution argv, environment and privilege context form
+    the cache key, so evidence cannot be replayed for a different launch.
+    """
+    if binary is None:
+        return IsolationVerification("unavailable", "executable_missing")
+    identity = _binary_identity(binary)
+    if identity is None:
+        return IsolationVerification("unavailable", "executable_missing")
+    if execution_argv is None or probe_argv is None or env is None:
+        return IsolationVerification("unavailable", "effective_configuration_missing")
+    execution_argv = tuple(str(item) for item in execution_argv)
+    probe_argv = tuple(str(item) for item in probe_argv)
+    env = {str(key): str(value) for key, value in env.items()}
+    context = tuple(context)
+    if execution_argv[:-1] != probe_argv[:-1]:
+        return IsolationVerification("unavailable", "probe_configuration_mismatch")
+    if _binary_digest(binary) is None:
         return IsolationVerification("unavailable", "executable_inaccessible")
+    fingerprint = _fingerprint(binary, execution_argv, probe_argv, env, context)
     now = time.monotonic()
     with _cache_lock:
-        cached = _cache.get(binary)
-        if cached and cached[1] == identity and now - cached[0] < PROBE_CACHE_SECONDS:
-            return cached[2]
+        cached = _cache.get(fingerprint)
+        if cached and now - cached[0] < PROBE_CACHE_SECONDS:
+            return cached[1]
     try:
         result = subprocess.run(
-            [binary, "--unshare-net", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
-             "--die-with-parent", "--new-session", "--clearenv", "--ro-bind", "/", "/",
-             "--proc", "/proc", "--dev", "/dev", "/bin/true"],
+            list(probe_argv),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-            env={"PATH": "/usr/bin:/bin", "LANG": "C"},
+            env=env,
             timeout=PROBE_TIMEOUT_SECONDS, check=False, close_fds=True,
         )
         error = (result.stderr or b"").lower()
@@ -76,8 +163,10 @@ def probe_bubblewrap(binary: str | None) -> IsolationVerification:
         verdict = IsolationVerification("unavailable", "executable_missing")
     except OSError:
         verdict = IsolationVerification("unavailable", "probe_error")
+    if _fingerprint(binary, execution_argv, probe_argv, env, context) != fingerprint:
+        return IsolationVerification("unavailable", "configuration_changed_during_probe")
     with _cache_lock:
         if len(_cache) >= 8:
             _cache.clear()
-        _cache[binary] = (time.monotonic(), identity, verdict)
+        _cache[fingerprint] = (time.monotonic(), verdict)
     return verdict

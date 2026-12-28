@@ -6,6 +6,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import textwrap
 from functools import lru_cache
 from dataclasses import dataclass
@@ -315,7 +316,13 @@ def _bwrap_version(bwrap_bin: str) -> str | None:
 def local_verification() -> IsolationVerification:
     if not sys.platform.startswith("linux"):
         return IsolationVerification("unavailable", "unsupported_platform")
-    return probe_bubblewrap(_bwrap_path())
+    probe_root = Path(tempfile.gettempdir()) / f"agnes-bwrap-probe-{os.geteuid()}"
+    probe_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return _verify_bwrap_configuration(
+        probe_root,
+        probe_root / "harness.py",
+        workload_fingerprint=_workload_fingerprint(probe_root),
+    )
 
 
 def sandbox_capabilities() -> dict[str, object]:
@@ -391,7 +398,12 @@ def sandbox_backend() -> str:
     return "bubblewrap-unshare-net+pid+rlimit" if local_verification().status == "verified" else "os-isolation-unavailable"
 
 
-def _build_bwrap_command(workdir: Path, harness_path: Path, bwrap_bin: str) -> list[str]:
+def _build_bwrap_commands(
+    workdir: Path,
+    harness_path: Path,
+    bwrap_bin: str,
+    child_env: dict[str, str],
+) -> tuple[list[str], list[str]]:
     cmd: list[str] = [
         bwrap_bin,
         "--unshare-net",
@@ -428,18 +440,100 @@ def _build_bwrap_command(workdir: Path, harness_path: Path, bwrap_bin: str) -> l
     resolved_workdir = workdir.resolve()
     cmd.extend(["--bind", str(resolved_workdir), "/workspace", "--chdir", "/workspace"])
     # Re-inject strictly minimal non-secret environment variables after --clearenv.
-    for key, val in _child_env(workdir).items():
+    for key, val in child_env.items():
         cmd.extend(["--setenv", key, val])
-    cmd.extend([sys.executable, "-I", f"/workspace/{harness_path.name}"])
-    return cmd
+    # Probe and execution share every namespace, mount, cwd and environment
+    # argument. Only the final Python payload changes: harmless `pass` for the
+    # probe, runpy of the harness for candidate execution.
+    probe_cmd = [*cmd, sys.executable, "-I", "-c", "pass"]
+    runpy_payload = f"import runpy; runpy.run_path('/workspace/{harness_path.name}', run_name='__main__')"
+    execution_cmd = [*cmd, sys.executable, "-I", "-c", runpy_payload]
+    return execution_cmd, probe_cmd
 
 
-def _command(workdir: Path, harness_path: Path) -> tuple[list[str], str]:
-    backend = require_sandbox()
+def _build_bwrap_command(workdir: Path, harness_path: Path, bwrap_bin: str) -> list[str]:
+    execution_cmd, _ = _build_bwrap_commands(workdir, harness_path, bwrap_bin, _child_env(workdir))
+    return execution_cmd
+
+
+def _verify_bwrap_configuration(
+    workdir: Path,
+    harness_path: Path,
+    *,
+    workload_fingerprint: str,
+    execution_context: tuple[object, ...] = (),
+    binary: str | None = None,
+    child_env: dict[str, str] | None = None,
+) -> IsolationVerification:
+    binary = binary if binary is not None else _bwrap_path()
+    if binary is None:
+        return IsolationVerification("unavailable", "executable_missing")
+    child_env = child_env if child_env is not None else _child_env(workdir)
+    execution_cmd, probe_cmd = _build_bwrap_commands(workdir, harness_path, binary, child_env)
+    context = (_isolation_policy(), service_role(), workload_fingerprint, *execution_context)
+    verification = probe_bubblewrap(
+        binary,
+        execution_argv=execution_cmd,
+        probe_argv=probe_cmd,
+        env=child_env,
+        context=context,
+    )
+    if _workload_fingerprint(workdir) != workload_fingerprint:
+        return IsolationVerification("unavailable", "workload_changed_during_probe")
+    return verification
+
+
+def _workload_fingerprint(workdir: Path) -> str:
+    """Bind cached evidence to the actual files mounted for this execution."""
+    import hashlib
+
+    digest = hashlib.sha256()
+    for path in sorted(workdir.iterdir(), key=lambda item: item.name):
+        if path.name in {"limits.txt", "stdout.txt", "stderr.txt", "worker_error.txt"}:
+            continue
+        if path.name.endswith(("_output.npy", "_metrics.json")):
+            continue
+        if path.is_symlink() or not path.is_file():
+            continue
+        digest.update(path.name.encode("utf-8", errors="surrogateescape"))
+        digest.update(b"\0")
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _command(
+    workdir: Path,
+    harness_path: Path,
+    *,
+    execution_context: tuple[object, ...] = (),
+) -> tuple[list[str], str, dict[str, str], str]:
+    # Preserve the startup/capability gate, then verify the exact per-job config
+    # below. A generic positive probe alone is never sufficient for execution.
+    require_sandbox()
+    policy = _isolation_policy()
+    if service_role() == "api":
+        raise SandboxUnavailable("execution_delegated_to_worker")
+    if policy == "disabled":
+        raise SandboxUnavailable("isolation_disabled")
     binary = _bwrap_path()
     if binary is None:
         raise SandboxUnavailable("executable_missing")
-    return _build_bwrap_command(workdir, harness_path, binary), backend
+    child_env = _child_env(workdir)
+    command, _ = _build_bwrap_commands(workdir, harness_path, binary, child_env)
+    workload_fingerprint = _workload_fingerprint(workdir)
+    verification = _verify_bwrap_configuration(
+        workdir,
+        harness_path,
+        workload_fingerprint=workload_fingerprint,
+        execution_context=execution_context,
+        binary=binary,
+        child_env=child_env,
+    )
+    if verification.status != "verified":
+        raise SandboxUnavailable(verification.reason, verification.returncode)
+    return command, "bubblewrap-unshare-net+pid+rlimit", child_env, workload_fingerprint
 
 
 def _truncate(text: str, limit: int = 16384) -> str:
@@ -497,22 +591,29 @@ def run_worker(
         job["warmup"] = 0
         job["samples"] = 1
     (workdir / "job.json").write_text(json.dumps(job))
-    command, sandbox = _command(workdir, harness_path)
     stdout_path = workdir / "stdout.txt"
     stderr_path = workdir / "stderr.txt"
     preexec, limits_fd = _limits(memory_bytes, max(1, int(timeout_seconds) + 1), 32 * 1024 * 1024, workdir)
-    popen_kwargs = {
-        "cwd": str(workdir),
-        "env": _child_env(workdir),
-        "text": True,
-        "start_new_session": True,
-        "preexec_fn": preexec,
-        "pass_fds": (limits_fd,),
-    }
+    resource_context = (memory_bytes, max(1, int(timeout_seconds) + 1), 32 * 1024 * 1024, 256)
     try:
+        command, sandbox, child_env, workload_fingerprint = _command(
+            workdir,
+            harness_path,
+            execution_context=resource_context,
+        )
+        popen_kwargs = {
+            "cwd": str(workdir),
+            "env": child_env,
+            "text": True,
+            "start_new_session": True,
+            "preexec_fn": preexec,
+            "pass_fds": (limits_fd,),
+        }
         with stdout_path.open("w", encoding="utf-8", errors="replace") as stdout_handle, stderr_path.open(
             "w", encoding="utf-8", errors="replace"
         ) as stderr_handle:
+            if _workload_fingerprint(workdir) != workload_fingerprint:
+                raise SandboxUnavailable("workload_changed_before_launch")
             popen_kwargs["stdout"] = stdout_handle
             popen_kwargs["stderr"] = stderr_handle
             try:
