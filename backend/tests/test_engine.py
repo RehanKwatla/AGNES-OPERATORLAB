@@ -434,9 +434,9 @@ def sparse_gemm(A, B):
         body = path.read_text(encoding="utf-8")
     except Exception as exc:
         body = "blocked:" + type(exc).__name__
-    sock = socket.socket()
-    sock.settimeout(1)
     try:
+        sock = socket.socket()
+        sock.settimeout(1)
         sock.connect(("1.1.1.1", 80))
         network = "connected"
     except Exception as exc:

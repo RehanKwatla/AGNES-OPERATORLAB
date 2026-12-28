@@ -1,4 +1,3 @@
-import shutil
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,8 +9,8 @@ from app.engine import sandbox
 from app.engine.runner import run_operator
 
 pytestmark = pytest.mark.skipif(
-    not sys.platform.startswith("linux") or shutil.which("bwrap") is None,
-    reason="T-6 adversarial integration tests require Linux with Bubblewrap.",
+    not sys.platform.startswith("linux"),
+    reason="T-6 adversarial integration tests require the Linux worker boundary.",
 )
 
 
@@ -122,7 +121,7 @@ def test_candidate_cannot_influence_sibling_candidate_measurement():
             timeout_seconds=10,
             memory_bytes=512 * 1024 * 1024,
         )
-        assert result.measurement_verified
+        assert result.measurement_verified, result.stderr
         assert sibling_record.read_text() == "trusted-sentinel"
 
 

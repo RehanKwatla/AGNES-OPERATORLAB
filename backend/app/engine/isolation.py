@@ -7,6 +7,7 @@ import platform
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Literal, Mapping, Sequence
 
 from app.core.errors import AppError
@@ -107,35 +108,33 @@ def _fingerprint(
     return hashlib.sha256(encoded).hexdigest()
 
 
-def probe_bubblewrap(
+def probe_restricted_worker(
     binary: str | None,
     *,
-    execution_argv: Sequence[str] | None = None,
-    probe_argv: Sequence[str] | None = None,
-    env: Mapping[str, str] | None = None,
-    context: Sequence[object] = (),
+    execution_argv: Sequence[str],
+    probe_argv: Sequence[str],
+    env: Mapping[str, str],
+    context: Sequence[object],
+    preexec_fn,
+    pass_fds: Sequence[int] = (),
 ) -> IsolationVerification:
-    """Probe the exact effective launch configuration with only its payload replaced.
+    """Probe the exact non-namespace worker profile used for candidate exec.
 
-    ``execution_argv`` and ``probe_argv`` must be produced by the same command
-    builder. The complete execution argv, environment and privilege context form
-    the cache key, so evidence cannot be replayed for a different launch.
+    The executable, argv prefix, environment, process privilege state,
+    Landlock/seccomp profile identity, workload and resource limits are all in
+    the cache fingerprint. Probe and execution differ only in the final Python
+    payload argument and use the same pre-exec security setup.
     """
-    if binary is None:
+    if binary is None or _binary_identity(binary) is None:
         return IsolationVerification("unavailable", "executable_missing")
-    identity = _binary_identity(binary)
-    if identity is None:
-        return IsolationVerification("unavailable", "executable_missing")
-    if execution_argv is None or probe_argv is None or env is None:
-        return IsolationVerification("unavailable", "effective_configuration_missing")
     execution_argv = tuple(str(item) for item in execution_argv)
     probe_argv = tuple(str(item) for item in probe_argv)
     env = {str(key): str(value) for key, value in env.items()}
     context = tuple(context)
     if execution_argv[:-1] != probe_argv[:-1]:
         return IsolationVerification("unavailable", "probe_configuration_mismatch")
-    if _binary_digest(binary) is None:
-        return IsolationVerification("unavailable", "executable_inaccessible")
+    if not execution_argv or not probe_argv:
+        return IsolationVerification("unavailable", "effective_configuration_missing")
     fingerprint = _fingerprint(binary, execution_argv, probe_argv, env, context)
     now = time.monotonic()
     with _cache_lock:
@@ -145,15 +144,18 @@ def probe_bubblewrap(
     try:
         result = subprocess.run(
             list(probe_argv),
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            cwd=context[0] if context and isinstance(context[0], str) else None,
             env=env,
-            timeout=PROBE_TIMEOUT_SECONDS, check=False, close_fds=True,
+            timeout=PROBE_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            pass_fds=tuple(pass_fds),
+            preexec_fn=preexec_fn,
         )
-        error = (result.stderr or b"").lower()
-        denied = b"permission denied" in error or b"operation not permitted" in error
-        reason = "namespace_probe_passed" if result.returncode == 0 else (
-            "permission_denied" if denied else "namespace_probe_failed"
-        )
+        reason = "restricted_worker_profile_passed" if result.returncode == 0 else "restricted_worker_profile_failed"
         verdict = IsolationVerification("verified" if result.returncode == 0 else "unavailable", reason, result.returncode)
     except subprocess.TimeoutExpired:
         verdict = IsolationVerification("unavailable", "probe_timeout")
@@ -161,6 +163,15 @@ def probe_bubblewrap(
         verdict = IsolationVerification("unavailable", "permission_denied")
     except FileNotFoundError:
         verdict = IsolationVerification("unavailable", "executable_missing")
+    except subprocess.SubprocessError:
+        setup_detail = ""
+        if context and isinstance(context[0], str):
+            try:
+                setup_detail = (Path(context[0]) / "limits.txt").read_text(encoding="ascii", errors="replace")[-240:]
+            except OSError:
+                pass
+        reason = "worker_setup_failed" if not setup_detail else "worker_setup_failed:" + setup_detail.strip().replace("\n", ";")
+        verdict = IsolationVerification("unavailable", reason)
     except OSError:
         verdict = IsolationVerification("unavailable", "probe_error")
     if _fingerprint(binary, execution_argv, probe_argv, env, context) != fingerprint:

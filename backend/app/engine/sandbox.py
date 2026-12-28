@@ -2,7 +2,6 @@ import hashlib
 import json
 import logging
 import os
-import resource
 import shutil
 import signal
 import subprocess
@@ -11,13 +10,13 @@ import tempfile
 import textwrap
 import time
 import uuid
-from functools import lru_cache
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from app.engine.isolation import IsolationVerification, SandboxUnavailable, probe_bubblewrap
+from app.engine.isolation import IsolationVerification, SandboxUnavailable, probe_restricted_worker
+from app.engine import worker_security
 
 logger = logging.getLogger("operatorlab.sandbox")
 
@@ -25,52 +24,13 @@ logger = logging.getLogger("operatorlab.sandbox")
 # so database URLs and Agnes keys loaded by the parent are not on its module path.
 HARNESS = textwrap.dedent(
     '''
-    import builtins
-    import importlib.util
-    import io
     import json
-    import os
-    import socket
     import sys
+    import types
     from pathlib import Path
 
     import numpy as np
     from scipy import sparse
-
-    def lock_worker():
-        # Linux has no seatbelt profile here. Block secret files and new
-        # connections inside this interpreter before candidate code is loaded.
-        # macOS uses sandbox-exec around the process instead.
-        if sys.platform != "linux":
-            return
-        real_open = io.open
-        real_os_open = os.open
-
-        def secret_file(path):
-            try:
-                name = os.path.basename(os.fspath(path))
-            except TypeError:
-                return False
-            return name == ".env" or name.startswith(".env.")
-
-        def guarded_open(file, *args, **kwargs):
-            if secret_file(file):
-                raise PermissionError(13, "Permission denied", os.fspath(file))
-            return real_open(file, *args, **kwargs)
-
-        def guarded_os_open(path, flags, *args, **kwargs):
-            if secret_file(path):
-                raise PermissionError(13, "Permission denied", os.fspath(path))
-            return real_os_open(path, flags, *args, **kwargs)
-
-        def blocked_network(self, *args, **kwargs):
-            raise PermissionError(1, "Operation not permitted")
-
-        io.open = guarded_open
-        builtins.open = guarded_open
-        os.open = guarded_os_open
-        socket.socket.connect = blocked_network
-        socket.socket.connect_ex = blocked_network
 
     def to_dense(value):
         if hasattr(value, "toarray"):
@@ -78,11 +38,10 @@ HARNESS = textwrap.dedent(
         return np.ascontiguousarray(np.asarray(value))
 
     def load_function(path, name):
-        spec = importlib.util.spec_from_file_location("operatorlab_candidate", path)
-        if spec is None or spec.loader is None:
-            raise RuntimeError("Candidate module could not be loaded.")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = types.ModuleType("operatorlab_candidate")
+        module.__file__ = path
+        source = Path(path).read_bytes()
+        exec(compile(source, path, "exec"), module.__dict__)
         function = getattr(module, name, None)
         if not callable(function):
             raise RuntimeError(f"Candidate module has no callable {name}.")
@@ -128,7 +87,6 @@ HARNESS = textwrap.dedent(
         else:
             left = payload["a"]
             right = payload["b"]
-        lock_worker()
         if job["role"] == "reference":
             if job["matrix_format"] == "csr":
                 function = reference_csr
@@ -257,30 +215,13 @@ def _cap_limit(resource_id: int, value: int) -> str:
 
 
 def _limits(memory_bytes: int, cpu_seconds: int, file_bytes: int, workdir: Path, nofile: int = 256):
-    # Pre-open limits file descriptor before fork so preexec_fn never opens files under lowered RLIMIT_NOFILE.
     limits_path = workdir / "limits.txt"
     fd = os.open(str(limits_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-
-    def apply() -> None:
-        try:
-            lines = [
-                f"RLIMIT_AS={_cap_limit(resource.RLIMIT_AS, memory_bytes)}",
-                f"RLIMIT_CPU={_cap_limit(resource.RLIMIT_CPU, cpu_seconds)}",
-                f"RLIMIT_FSIZE={_cap_limit(resource.RLIMIT_FSIZE, file_bytes)}",
-                f"RLIMIT_NOFILE={_cap_limit(resource.RLIMIT_NOFILE, nofile)}",
-            ]
-            data = ("\n".join(lines) + "\n").encode("ascii", errors="replace")
-            os.write(fd, data)
-        finally:
-            os.close(fd)
-
-    return apply, fd
+    return fd
 
 
 def _child_env(workdir: Path) -> dict[str, str]:
-    inside_bwrap = sys.platform.startswith("linux") and _bwrap_path() is not None and _isolation_policy() != "disabled"
-    home_dir = "/tmp" if inside_bwrap else str(workdir)
-    tmp_dir = "/tmp" if inside_bwrap else str(workdir)
+    tmp_dir = str(workdir / "worker-tmp")
     env = {
         "PATH": f"{Path(sys.executable).parent}:/usr/bin:/bin",
         "LANG": "C.UTF-8",
@@ -293,7 +234,7 @@ def _child_env(workdir: Path) -> dict[str, str]:
         "MKL_NUM_THREADS": "1",
         "NUMEXPR_NUM_THREADS": "1",
         "TMPDIR": tmp_dir,
-        "HOME": home_dir,
+        "HOME": tmp_dir,
         "MPLCONFIGDIR": tmp_dir,
     }
     return env
@@ -323,62 +264,48 @@ def service_role() -> str:
     return role
 
 
-def _bwrap_path() -> str | None:
-    return shutil.which("bwrap")
-
-
-@lru_cache(maxsize=4)
-def _bwrap_version(bwrap_bin: str) -> str | None:
-    try:
-        out = subprocess.check_output([bwrap_bin, "--version"], text=True, timeout=3.0, stderr=subprocess.DEVNULL,
-                                      env={"PATH": "/usr/bin:/bin", "LANG": "C"})
-        return out.strip()
-    except Exception:
-        return None
-
-
 def local_verification() -> IsolationVerification:
     if not sys.platform.startswith("linux"):
         return IsolationVerification("unavailable", "unsupported_platform")
-    probe_root = Path(tempfile.gettempdir()) / f"agnes-bwrap-probe-{os.geteuid()}"
-    probe_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return _verify_bwrap_configuration(
-        probe_root,
-        probe_root / "harness.py",
-        workload_fingerprint=_workload_fingerprint(probe_root),
-    )
+    probe_root = Path(tempfile.mkdtemp(prefix=f"agnes-worker-probe-{os.geteuid()}-"))
+    try:
+        (probe_root / "harness.py").write_text("pass", encoding="utf-8")
+        _prepare_worker_workspace(probe_root)
+        return _verify_worker_configuration(
+            probe_root,
+            probe_root / "harness.py",
+            workload_fingerprint=_workload_fingerprint(probe_root),
+            memory_bytes=512 * 1024 * 1024,
+            cpu_seconds=5,
+            file_bytes=1024 * 1024,
+            nofile=64,
+        )
+    except (OSError, RuntimeError) as exc:
+        return IsolationVerification("unavailable", f"security_profile_setup_failed:{type(exc).__name__}")
+    finally:
+        shutil.rmtree(probe_root, ignore_errors=True)
 
 
 def sandbox_capabilities() -> dict[str, object]:
-    """Report local runtime evidence without asserting remote worker readiness."""
+    """Report the exact local privilege profile, not remote provider readiness."""
     policy = _isolation_policy()
     role = service_role()
-    bwrap_bin = _bwrap_path() if role != "api" and sys.platform.startswith("linux") else None
     verification = IsolationVerification("unverified", "delegated_to_worker") if role == "api" else local_verification()
     available = policy != "disabled" and role != "api" and verification.status == "verified"
     cgroup_v2 = Path("/sys/fs/cgroup/cgroup.controllers").exists() if sys.platform.startswith("linux") else False
     return {
         "platform": sys.platform, "policy": policy, "role": role,
-        "backend": "bubblewrap-unshare-net+pid+rlimit" if available else "os-isolation-unavailable",
-        "bwrap_available": bwrap_bin is not None,
-        "bwrap_runtime_available": verification.status == "verified",
+        "backend": worker_security.PROFILE_NAME if available else "os-isolation-unavailable",
+        "landlock_available": worker_security.landlock_available(),
+        "seccomp_library_available": worker_security.seccomp_library_available(),
+        "candidate_uid": worker_security.TARGET_UID,
+        "candidate_capabilities": "dropped_all",
+        "seccomp_filter": "deny_privilege_namespace_network_process_creation",
         "verification": verification.as_dict(),
         "execution_available": None if role == "api" else available,
-        "bwrap_version": _bwrap_version(bwrap_bin) if bwrap_bin else None,
         "cgroup_v2_available": cgroup_v2,
         "cgroup_v2_writable": cgroup_v2 and os.access("/sys/fs/cgroup", os.W_OK),
-        "seccomp_bwrap_flag": bool(bwrap_bin and _bwrap_has_seccomp(bwrap_bin)),
     }
-
-
-@lru_cache(maxsize=4)
-def _bwrap_has_seccomp(bwrap_bin: str) -> bool:
-    try:
-        out = subprocess.check_output([bwrap_bin, "--help"], text=True, timeout=3.0, stderr=subprocess.STDOUT,
-                                      env={"PATH": "/usr/bin:/bin", "LANG": "C"})
-        return "--seccomp" in out
-    except Exception:
-        return False
 
 
 def require_sandbox() -> str:
@@ -390,7 +317,7 @@ def require_sandbox() -> str:
     verification = local_verification()
     if verification.status != "verified":
         raise SandboxUnavailable(verification.reason, verification.returncode)
-    return "bubblewrap-unshare-net+pid+rlimit"
+    return worker_security.PROFILE_NAME
 
 
 def verify_sandbox_startup(*, role: str | None = None) -> dict[str, object]:
@@ -419,94 +346,74 @@ def _read_capped(path: Path, limit: int = 16384) -> str:
 def sandbox_backend() -> str:
     if _isolation_policy() == "disabled" or service_role() == "api":
         return "os-isolation-unavailable"
-    return "bubblewrap-unshare-net+pid+rlimit" if local_verification().status == "verified" else "os-isolation-unavailable"
+    return worker_security.PROFILE_NAME if local_verification().status == "verified" else "os-isolation-unavailable"
 
 
-def _build_bwrap_commands(
-    workdir: Path,
-    harness_path: Path,
-    bwrap_bin: str,
-    child_env: dict[str, str],
-) -> tuple[list[str], list[str]]:
-    cmd: list[str] = [
-        bwrap_bin,
-        "--unshare-net",
-        "--unshare-pid",
-        "--unshare-ipc",
-        "--unshare-uts",
-        "--die-with-parent",
-        "--new-session",
-        "--clearenv",
-        "--proc", "/proc",
-        "--dev", "/dev",
-        "--tmpfs", "/tmp",
-    ]
-    # Minimal read-only system runtime allowlist (never bind-mount '/').
-    if Path("/usr").exists():
-        cmd.extend(["--ro-bind", "/usr", "/usr"])
-    for link_name in ("lib", "lib64", "bin", "sbin"):
-        p = Path("/") / link_name
-        if p.is_symlink():
-            target = os.readlink(p)
-            cmd.extend(["--symlink", target, f"/{link_name}"])
-        elif p.is_dir():
-            cmd.extend(["--ro-bind", str(p), str(p)])
-    # Mount only ld.so.cache if present (never expose full /etc).
-    ld_cache = Path("/etc/ld.so.cache")
-    if ld_cache.exists():
-        cmd.extend(["--ro-bind", str(ld_cache), str(ld_cache)])
-    # Mount virtualenv read-only if distinct from /usr.
-    prefix = Path(sys.prefix).resolve()
-    base_prefix = Path(sys.base_prefix).resolve()
-    if prefix != base_prefix and prefix.exists():
-        cmd.extend(["--ro-bind", str(prefix), str(prefix)])
-    # Candidate code receives an immutable job workspace. Temporary writes go
-    # to the isolated tmpfs mounted at /tmp; no result or measurement record is
-    # placed in a candidate-writable directory.
-    resolved_workdir = workdir.resolve()
-    cmd.extend(["--ro-bind", str(resolved_workdir), "/workspace", "--chdir", "/workspace"])
-    # Re-inject strictly minimal non-secret environment variables after --clearenv.
-    for key, val in child_env.items():
-        cmd.extend(["--setenv", key, val])
-    # Probe and execution share every namespace, mount, cwd and environment
-    # argument. Only the final Python payload changes: harmless `pass` for the
-    # probe, runpy of the harness for candidate execution.
-    probe_cmd = [*cmd, sys.executable, "-I", "-c", "pass"]
-    runpy_payload = f"import runpy; runpy.run_path('/workspace/{harness_path.name}', run_name='__main__')"
-    execution_cmd = [*cmd, sys.executable, "-I", "-c", runpy_payload]
-    return execution_cmd, probe_cmd
+def _prepare_worker_workspace(workdir: Path) -> Path:
+    """Make one job readable but immutable, with a private writable scratch dir."""
+    workdir = workdir.resolve()
+    scratch = workdir / "worker-tmp"
+    if scratch.exists():
+        shutil.rmtree(scratch)
+    scratch.mkdir(mode=0o700)
+    os.chown(scratch, worker_security.TARGET_UID, worker_security.TARGET_GID)
+    os.chmod(scratch, 0o700)
+    for path in workdir.iterdir():
+        if path == scratch or path.is_symlink():
+            continue
+        if path.is_file():
+            os.chmod(path, 0o444)
+        elif path.is_dir():
+            os.chmod(path, 0o555)
+    os.chmod(workdir, 0o755)
+    return scratch
 
 
-def _build_bwrap_command(workdir: Path, harness_path: Path, bwrap_bin: str) -> list[str]:
-    execution_cmd, _ = _build_bwrap_commands(workdir, harness_path, bwrap_bin, _child_env(workdir))
-    return execution_cmd
-
-
-def _verify_bwrap_configuration(
+def _verify_worker_configuration(
     workdir: Path,
     harness_path: Path,
     *,
     workload_fingerprint: str,
-    execution_context: tuple[object, ...] = (),
-    binary: str | None = None,
-    child_env: dict[str, str] | None = None,
+    memory_bytes: int,
+    cpu_seconds: int,
+    file_bytes: int = 32 * 1024 * 1024,
+    nofile: int = 256,
 ) -> IsolationVerification:
-    binary = binary if binary is not None else _bwrap_path()
-    if binary is None:
-        return IsolationVerification("unavailable", "executable_missing")
-    child_env = child_env if child_env is not None else _child_env(workdir)
-    execution_cmd, probe_cmd = _build_bwrap_commands(workdir, harness_path, binary, child_env)
-    context = (_isolation_policy(), service_role(), workload_fingerprint, *execution_context)
-    verification = probe_bubblewrap(
-        binary,
-        execution_argv=execution_cmd,
-        probe_argv=probe_cmd,
-        env=child_env,
-        context=context,
-    )
+    scratch = workdir / "worker-tmp"
+    child_env = _child_env(workdir)
+    execution_payload = "exec(compile(open('harness.py','rb').read(),'harness.py','exec'), {'__name__':'__main__'})"
+    prefix = [sys.executable, "-I", "-c"]
+    execution_argv = [*prefix, execution_payload]
+    probe_argv = [*prefix, worker_security.probe_payload()]
+    limits_fd = _limits(memory_bytes, cpu_seconds, 32 * 1024 * 1024, workdir, nofile)
+    try:
+        preexec = worker_security.make_preexec(
+            workdir,
+            scratch,
+            memory_bytes=memory_bytes,
+            cpu_seconds=cpu_seconds,
+            file_bytes=file_bytes,
+            nofile=nofile,
+            limits_fd=limits_fd,
+        )
+        context = (
+            str(workdir.resolve()), _isolation_policy(), service_role(), workload_fingerprint,
+            memory_bytes, cpu_seconds, file_bytes, nofile, worker_security.security_profile_identity(),
+        )
+        result = probe_restricted_worker(
+            sys.executable,
+            execution_argv=execution_argv,
+            probe_argv=probe_argv,
+            env=child_env,
+            context=context,
+            preexec_fn=preexec,
+            pass_fds=(limits_fd,),
+        )
+    finally:
+        os.close(limits_fd)
     if _workload_fingerprint(workdir) != workload_fingerprint:
         return IsolationVerification("unavailable", "workload_changed_during_probe")
-    return verification
+    return result
 
 
 def _workload_fingerprint(workdir: Path) -> str:
@@ -535,31 +442,24 @@ def _command(
     *,
     execution_context: tuple[object, ...] = (),
 ) -> tuple[list[str], str, dict[str, str], str]:
-    # Preserve the startup/capability gate, then verify the exact per-job config
-    # below. A generic positive probe alone is never sufficient for execution.
-    require_sandbox()
-    policy = _isolation_policy()
-    if service_role() == "api":
-        raise SandboxUnavailable("execution_delegated_to_worker")
-    if policy == "disabled":
-        raise SandboxUnavailable("isolation_disabled")
-    binary = _bwrap_path()
-    if binary is None:
-        raise SandboxUnavailable("executable_missing")
+    backend = require_sandbox()
     child_env = _child_env(workdir)
-    command, _ = _build_bwrap_commands(workdir, harness_path, binary, child_env)
     workload_fingerprint = _workload_fingerprint(workdir)
-    verification = _verify_bwrap_configuration(
+    resource_context = execution_context or (512 * 1024 * 1024, 31, 32 * 1024 * 1024, 256)
+    verification = _verify_worker_configuration(
         workdir,
         harness_path,
         workload_fingerprint=workload_fingerprint,
-        execution_context=execution_context,
-        binary=binary,
-        child_env=child_env,
+        memory_bytes=int(resource_context[0]),
+        cpu_seconds=int(resource_context[1]),
+        file_bytes=int(resource_context[2]),
+        nofile=int(resource_context[3]),
     )
     if verification.status != "verified":
         raise SandboxUnavailable(verification.reason, verification.returncode)
-    return command, "bubblewrap-unshare-net+pid+rlimit", child_env, workload_fingerprint
+    runpy_payload = "exec(compile(open('harness.py','rb').read(),'harness.py','exec'), {'__name__':'__main__'})"
+    command = [sys.executable, "-I", "-c", runpy_payload]
+    return command, backend, child_env, workload_fingerprint
 
 
 def _truncate(text: str, limit: int = 16384) -> str:
@@ -608,6 +508,7 @@ def run_worker(
         "input_path": input_path.name,
     }
     (workdir / "job.json").write_text(json.dumps(job))
+    scratch = _prepare_worker_workspace(workdir)
     stdout_path = workdir / "stdout.txt"
     stderr_path = workdir / "stderr.txt"
     requested_samples = 1 if role == "reference" else int(samples)
@@ -629,13 +530,23 @@ def run_worker(
     ]
 
     for is_measured, _index in iterations:
-        preexec, limits_fd = _limits(
-            memory_bytes,
-            max(1, int(timeout_seconds) + 1),
-            32 * 1024 * 1024,
-            workdir,
-        )
+        limits_fd = None
         try:
+            limits_fd = _limits(
+                memory_bytes,
+                max(1, int(timeout_seconds) + 1),
+                32 * 1024 * 1024,
+                workdir,
+            )
+            preexec = worker_security.make_preexec(
+                workdir,
+                scratch,
+                memory_bytes=memory_bytes,
+                cpu_seconds=max(1, int(timeout_seconds) + 1),
+                file_bytes=32 * 1024 * 1024,
+                nofile=256,
+                limits_fd=limits_fd,
+            )
             if _workload_fingerprint(workdir) != workload_fingerprint:
                 failure = "workload_changed_before_launch"
                 break
@@ -648,13 +559,16 @@ def run_worker(
                 "pass_fds": (limits_fd,),
             }
             with stdout_path.open("wb") as stdout_handle, stderr_path.open("wb") as stderr_handle:
+                os.chmod(stdout_path, 0o600)
+                os.chmod(stderr_path, 0o600)
                 popen_kwargs["stdout"] = stdout_handle
                 popen_kwargs["stderr"] = stderr_handle
                 started_ns = time.perf_counter_ns()
                 try:
                     process = subprocess.Popen(command, **popen_kwargs)
-                except OSError as exc:
-                    raise SandboxUnavailable("provider_launch_failed") from exc
+                except (OSError, subprocess.SubprocessError) as exc:
+                    failure = f"worker_launch_failed:{type(exc).__name__}"
+                    break
                 try:
                     process.wait(timeout=timeout_seconds)
                 except subprocess.TimeoutExpired:
@@ -666,8 +580,12 @@ def run_worker(
                     process.wait()
                 finished_ns = time.perf_counter_ns()
             final_returncode = process.returncode
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            failure = f"worker_security_setup_failed:{type(exc).__name__}"
+            break
         finally:
-            os.close(limits_fd)
+            if limits_fd is not None:
+                os.close(limits_fd)
 
         stderr = _sanitize(_read_capped(stderr_path), workdir)
         if timed_out:
