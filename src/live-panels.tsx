@@ -507,7 +507,6 @@ export function LiveWorkspace({
       event.target.value = ''
     }}/>
 
-    {lab.operatorsError && <p role="alert">Operator catalogue error: {lab.operatorsError}</p>}
     {lab.error && <p role="alert">{lab.error}</p>}
     {uploadError && <p role="alert">{uploadError}</p>}
 
@@ -802,9 +801,6 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
         <p style={{ margin: 0 }}><b>Identical code (+0 / −0):</b> The proposed candidate matches the baseline line for line. Generate a new optimization or edit the candidate before running. Also make sure your baseline defines the required operator function (e.g. <code>def sparse_gemm(A, B):</code>) with no interactive <code>input()</code> calls.</p>
       </section>
     )}
-
-    {/* Nucleus Sampling multi-candidate batch panel (W-01) */}
-    <NucleusBatchPanel lab={lab} />
 
     {/* D & E. Human approval callout & status */}
     <div className="review-callout">

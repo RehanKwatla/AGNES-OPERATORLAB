@@ -149,6 +149,14 @@ def test_provider_timeout_retries_then_raises_agnes_timeout(monkeypatch):
 def test_ranking_is_deterministic_and_breaks_ties_by_lower_error():
     batch_id = uuid4()
     id_a, id_b, id_fail = uuid4(), uuid4(), uuid4()
+    trusted_cases = [{
+        "measurement_method": "host_wall_process",
+        "measurement_verified": True,
+        "measurement_status": "MEASUREMENT_VERIFIED",
+        "reference_measurement_record_sha256": "f" * 64,
+        "baseline_measurement_record_sha256": "c" * 64,
+        "candidate_measurement_record_sha256": "d" * 64,
+    }]
 
     def make_evals():
         return [
@@ -169,6 +177,7 @@ def test_ranking_is_deterministic_and_breaks_ties_by_lower_error():
                 candidate_median_seconds=0.005,
                 max_abs_error=1e-9,
                 speedup=2.0,
+                cases=trusted_cases,
             ),
             CandidateEvaluation(
                 candidate_id=id_a,
@@ -178,6 +187,7 @@ def test_ranking_is_deterministic_and_breaks_ties_by_lower_error():
                 candidate_median_seconds=0.005,
                 max_abs_error=1e-12,
                 speedup=2.0,
+                cases=trusted_cases,
             ),
         ]
 
@@ -229,4 +239,3 @@ def test_agnes_timeout_default_accommodates_live_reasoning_batches():
 
     cfg = Settings(database_url="sqlite:///:memory:", jwt_secret="unit-test-secret-12345")
     assert cfg.agnes_timeout_seconds == 60.0
-

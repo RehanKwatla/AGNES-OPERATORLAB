@@ -23,6 +23,7 @@ from app.ai.schemas import CandidateGenerationRequest
 from app.config import get_settings
 from app.core.capabilities import generation_supported_operators, get_capability
 from app.core.errors import AppError
+from app.engine.benchmarking.provenance import has_trusted_case_measurements
 from app.models import CandidateArtifact, CandidateBatch, CandidateEvaluation, Experiment, User
 from app.models.base import utcnow
 from app.repositories.access import latest_source, operator_by_id, owned_experiment, owned_project
@@ -113,10 +114,19 @@ class CandidateBatchResponse(BaseModel):
     candidates: list[CandidateSummaryResponse] = []
 
 
+def _evaluation_is_trusted(ev: CandidateEvaluation | None) -> bool:
+    return bool(
+        ev is not None
+        and ev.verification_status == "pass"
+        and ev.execution_status == "succeeded"
+        and has_trusted_case_measurements(ev.cases)
+    )
+
+
 def _eval_to_response(ev: CandidateEvaluation | None) -> CandidateEvaluationResponse | None:
     if ev is None:
         return None
-    verified = ev.verification_status == "pass" and ev.execution_status == "succeeded"
+    verified = _evaluation_is_trusted(ev)
     return CandidateEvaluationResponse(
         execution_status=ev.execution_status,
         verification_status=ev.verification_status,
@@ -175,6 +185,7 @@ def rank_batch_evaluations(evaluations: list[CandidateEvaluation]) -> UUID | Non
         if ev.execution_status == "succeeded"
         and ev.verification_status == "pass"
         and ev.candidate_median_seconds is not None
+        and has_trusted_case_measurements(ev.cases)
     ]
     for ev in evaluations:
         ev.rank = None
@@ -414,7 +425,12 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
             include_suite=include_suite,
         )
         headline = next((c for c in report.cases if c.name == "Configured input"), report.cases[0] if report.cases else None)
-        verified = report.execution_status == "succeeded" and report.verification_status == "pass"
+        case_records = [case.model_dump(mode="json") for case in report.cases]
+        verified = (
+            report.execution_status == "succeeded"
+            and report.verification_status == "pass"
+            and has_trusted_case_measurements(case_records)
+        )
 
         # Correctness gate: never record benchmark speedup/rankings for unverified candidates.
         ev = CandidateEvaluation(
@@ -445,7 +461,7 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
             speedup=report.speedup if verified else None,
             runtime_improvement_percent=report.runtime_improvement_percent if verified else None,
             execution_environment=report.environment,
-            cases=[case.model_dump(mode="json") for case in report.cases],
+            cases=case_records,
         )
         db.add(ev)
         evaluations.append(ev)
@@ -476,7 +492,10 @@ def get_candidate_batch_detail(db: Session, user: User, batch_id: UUID) -> Candi
     evals = db.scalars(select(CandidateEvaluation).where(CandidateEvaluation.batch_id == batch.id)).all()
     eval_by_cand = {ev.candidate_id: ev for ev in evals}
     summaries = [_artifact_to_summary(a, eval_by_cand.get(a.id)) for a in artifacts]
-    has_winner = batch.winner_candidate_id is not None
+    winner_id = batch.winner_candidate_id
+    if not _evaluation_is_trusted(eval_by_cand.get(winner_id)):
+        winner_id = None
+    has_winner = winner_id is not None
     no_winner_reason = None if has_winner or batch.status in {"queued", "generating", "verifying"} else (
         "No candidate passed syntax validation and numerical verification."
     )
@@ -497,7 +516,7 @@ def get_candidate_batch_detail(db: Session, user: User, batch_id: UUID) -> Candi
         fallback_reason=batch.fallback_reason,
         sampling_configuration=sanitized_cfg,
         has_valid_winner=has_winner,
-        winner_candidate_id=batch.winner_candidate_id,
+        winner_candidate_id=winner_id,
         no_winner_reason=no_winner_reason,
         error_code=batch.error_code,
         error_message=batch.error_message,
@@ -544,6 +563,7 @@ def get_candidate_batch_intelligence(db: Session, user: User, batch_id: UUID):
     cand_dicts = []
     for a in artifacts:
         ev = eval_by_cand.get(a.id)
+        trusted = _evaluation_is_trusted(ev)
         cand_dicts.append(
             {
                 "candidate_id": str(a.id),
@@ -560,9 +580,9 @@ def get_candidate_batch_intelligence(db: Session, user: User, batch_id: UUID):
                     "verification_status": ev.verification_status,
                     "rejection_reason": ev.rejection_reason,
                     "max_abs_error": ev.max_abs_error,
-                    "speedup": ev.speedup,
-                    "rank": ev.rank,
-                    "candidate_sample_seconds": ev.candidate_sample_seconds,
+                    "speedup": ev.speedup if trusted else None,
+                    "rank": ev.rank if trusted else None,
+                    "candidate_sample_seconds": ev.candidate_sample_seconds if trusted else None,
                 },
             }
         )
@@ -572,5 +592,9 @@ def get_candidate_batch_intelligence(db: Session, user: User, batch_id: UUID):
         candidates=cand_dicts,
         operator_code=batch.operator_code,
         baseline_source=baseline_src,
-        winner_candidate_id=str(batch.winner_candidate_id) if batch.winner_candidate_id else None,
+        winner_candidate_id=(
+            str(batch.winner_candidate_id)
+            if _evaluation_is_trusted(eval_by_cand.get(batch.winner_candidate_id))
+            else None
+        ),
     )

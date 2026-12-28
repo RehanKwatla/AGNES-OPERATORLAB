@@ -199,17 +199,19 @@ def test_scipy_candidate_matches_the_reference_and_keeps_every_sample():
     assert report.environment["device"] == "cpu"
     assert report.environment["candidate_code_imported_in_api_process"] is False
     assert case.candidate_memory is not None
+    # Kernel-attributed wait4 RSS is trusted for the isolated worker process.
     assert case.candidate_memory.peak_rss_bytes is not None
+    assert case.candidate_memory.peak_rss_bytes > 0
+    assert case.candidate_memory.peak_tracemalloc_bytes is None
     assert "tracemalloc" in case.candidate_memory.tracemalloc_meaning
     assert report.run_id
     assert report.candidate_source_sha256 != report.baseline_source_sha256
     assert report.environment["file_size_limit_bytes"] == 32 * 1024 * 1024
     assert report.environment["cpu_limit_seconds"] is not None
-    if report.environment["memory_limit_enforced"]:
-        assert report.environment["address_space_limit"] <= report.configuration["memory_bytes"]
-    else:
-        assert "RLIMIT_AS" in report.cases[0].resource_limits
-        assert report.cases[0].resource_limits["RLIMIT_AS"].startswith("unapplied")
+    assert report.environment["address_space_limit_enforced"] is True
+    assert report.environment["address_space_limit"] <= report.configuration["memory_bytes"]
+    assert report.environment["memory_limit_enforced"] is False
+    assert report.environment["cgroup_v2_per_job_enforcement_available"] is False
 
 
 def test_the_same_seed_reproduces_the_input_and_the_measured_error():
@@ -431,9 +433,9 @@ def sparse_gemm(A, B):
         body = path.read_text(encoding="utf-8")
     except Exception as exc:
         body = "blocked:" + type(exc).__name__
-    sock = socket.socket()
-    sock.settimeout(1)
     try:
+        sock = socket.socket()
+        sock.settimeout(1)
         sock.connect(("1.1.1.1", 80))
         network = "connected"
     except Exception as exc:

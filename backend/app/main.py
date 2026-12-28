@@ -75,6 +75,10 @@ class _MCPAuthMiddleware:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    from app.engine.sandbox import service_role, verify_sandbox_startup
+    if service_role() == "worker":
+        raise RuntimeError("Worker-only sandbox role cannot start the API.")
+    verify_sandbox_startup()
     async with mcp.session_manager.run():
         yield
 

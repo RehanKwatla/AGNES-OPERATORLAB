@@ -1,4 +1,5 @@
 import hashlib
+import io
 import platform
 import uuid
 from pathlib import Path
@@ -11,7 +12,8 @@ from app.engine.benchmarking.statistics import runtime_improvement_percent, spee
 from app.engine.benchmarking.timer import DEVICE, TIMING_METHOD
 from app.engine.operators.layer_norm import EPS as LAYER_NORM_EPS
 from app.engine.operators.registry import get_operator
-from app.engine.sandbox import WorkerResult, run_worker, sandbox_backend
+from app.engine.sandbox import WorkerResult, run_worker, sandbox_backend, validate_worker_measurement
+from app.engine.isolation import SandboxUnavailable
 from app.engine.schemas import CaseReport, MemoryStats, OutputMeta, RunReport, SampleStats
 from app.engine.verification.comparator import compare
 from app.engine.verification.test_cases import MatrixCase, build_dense_case, build_sparse_cases
@@ -46,7 +48,8 @@ def _environment() -> dict:
         "blas": blas,
         "timing_method": TIMING_METHOD,
         "device": DEVICE,
-        "sandbox": sandbox_backend(),
+        "sandbox": "not-executed",
+        "sandbox_capability": sandbox_backend(),
         "candidate_code_imported_in_api_process": False,
     }
 
@@ -137,9 +140,45 @@ def _write_sparse(path: Path, case: MatrixCase) -> str:
 
 
 def _load_output(result: WorkerResult) -> np.ndarray | None:
-    if result.output_path is None or result.returncode != 0 or result.timed_out:
+    if result.output_bytes is None or result.returncode != 0 or result.timed_out:
         return None
-    return np.load(result.output_path)
+    try:
+        stream = io.BytesIO(result.output_bytes)
+        output = np.load(stream, allow_pickle=False)
+        if stream.tell() != len(result.output_bytes):
+            return None
+        if output.dtype.hasobject:
+            return None
+        return np.array(output, copy=True, order="C")
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _output_contract(matrix_format: str, input_path: Path) -> tuple[str, tuple[int, ...]]:
+    """Return the operator's output dtype and shape from its trusted inputs."""
+    with np.load(input_path, allow_pickle=False) as payload:
+        if matrix_format == "csr":
+            left_shape = tuple(int(value) for value in payload["a_shape"])
+            right_shape = tuple(int(value) for value in payload["b_shape"])
+            input_dtype = np.asarray(payload["a_data"]).dtype
+            return input_dtype.name, (left_shape[0], right_shape[1])
+        left = np.asarray(payload["a"])
+        right = np.asarray(payload["b"])
+    if matrix_format == "dense":
+        return left.dtype.name, (left.shape[0], right.shape[1])
+    if matrix_format == "vector":
+        return left.dtype.name, (1,)
+    if matrix_format in {"layer-norm", "scan"}:
+        return left.dtype.name, left.shape
+    if matrix_format == "reduction":
+        return left.dtype.name, (1,)
+    if matrix_format == "fft":
+        return "complex128", left.shape
+    if matrix_format == "fir":
+        return left.dtype.name, (max(left.size, right.size),)
+    if matrix_format == "fd":
+        return left.dtype.name, (max(0, left.size - 2),)
+    raise ValueError(f"No output contract for matrix format {matrix_format!r}.")
 
 
 def _run_case(
@@ -160,6 +199,7 @@ def _run_case(
     timeout_seconds: float,
     memory_bytes: int,
 ) -> CaseReport:
+    expected_dtype, expected_shape = _output_contract(matrix_format, input_path)
     logs: list[str] = []
     errors: list[str] = []
     workers: dict[str, WorkerResult] = {}
@@ -195,13 +235,25 @@ def _run_case(
     comparison = None
     baseline_comparison = None
     if reference is not None and candidate is not None:
-        comparison = compare(candidate, reference, atol=atol, rtol=rtol, expected_dtype=dtype_name)
+        comparison = compare(
+            candidate, reference, atol=atol, rtol=rtol,
+            expected_dtype=expected_dtype, expected_shape=expected_shape,
+        )
     if reference is not None and baseline is not None:
-        baseline_comparison = compare(baseline, reference, atol=atol, rtol=rtol, expected_dtype=dtype_name)
+        baseline_comparison = compare(
+            baseline, reference, atol=atol, rtol=rtol,
+            expected_dtype=expected_dtype, expected_shape=expected_shape,
+        )
         if not baseline_comparison.passed:
             errors.append("[baseline] Baseline output does not match the trusted reference, so no speedup is reported.")
     if candidate_worker.consistent is False:
         errors.append("[candidate] Two calls on the same input produced different outputs.")
+    measurement_integrity = all(
+        validate_worker_measurement(workers[role])
+        for role in ("reference", "baseline", "candidate")
+    )
+    if not measurement_integrity:
+        errors.append("[measurement] A worker measurement was incomplete or failed provenance validation; benchmark values are withheld.")
     all_exited = all(worker.returncode == 0 and not worker.timed_out for worker in workers.values())
     inconsistent = candidate_worker.consistent is False
     if any(worker.timed_out for worker in workers.values()):
@@ -216,12 +268,16 @@ def _run_case(
     else:
         execution_status = "succeeded" if all_exited else "failed"
         verification_status = "pass"
+    if not measurement_integrity:
+        execution_status = "failed"
+        verification_status = "error"
     baseline_matches = baseline_comparison is not None and baseline_comparison.passed
     publish_case = (
         execution_status == "succeeded"
         and verification_status == "pass"
         and baseline_matches
         and not inconsistent
+        and measurement_integrity
     )
     baseline_stats: SampleStats | None = None
     candidate_stats: SampleStats | None = None
@@ -249,6 +305,8 @@ def _run_case(
         dtype_ok=False if comparison is None else comparison.dtype_ok,
         has_nan=False if comparison is None else comparison.has_nan,
         has_inf=False if comparison is None else comparison.has_inf,
+        reference_has_nan=False if comparison is None else comparison.reference_has_nan,
+        reference_has_inf=False if comparison is None else comparison.reference_has_inf,
         exit_code=exit_code,
         stdout="\n".join(logs)[:16384],
         stderr="\n".join(errors)[:16384],
@@ -263,10 +321,20 @@ def _run_case(
         runtime_improvement_percent=runtime_improvement_percent(baseline_median, candidate_median) if publish_case else None,
         input_sha256=input_sha256,
         resource_limits=candidate_worker.resource_limits or reference_worker.resource_limits,
+        measurement_method="host_wall_process",
+        measurement_verified=measurement_integrity,
+        measurement_status=("MEASUREMENT_VERIFIED" if measurement_integrity else "MEASUREMENT_FAILED"),
+        trusted_resource_usage={
+            role: list(workers[role].resource_usage_samples or [])
+            for role in ("reference", "baseline", "candidate")
+        },
+        reference_measurement_record_sha256=reference_worker.measurement_record_sha256,
+        baseline_measurement_record_sha256=baseline_worker.measurement_record_sha256,
+        candidate_measurement_record_sha256=candidate_worker.measurement_record_sha256,
     )
 
 
-def run_operator(
+def _run_operator(
     operator: str,
     *,
     rows: int,
@@ -465,12 +533,20 @@ def run_operator(
     mean_errors = [case.mean_absolute_error for case in reports if case.mean_absolute_error is not None]
     publish = execution_status == "succeeded" and verification_status == "pass" and headline is not None
     environment = _environment()
+    if execution_status == "succeeded":
+        environment["sandbox"] = sandbox_backend()
+    else:
+        environment["sandbox"] = "unconfirmed"
     observed = {} if headline is None else headline.resource_limits
     address_space = observed.get("RLIMIT_AS", "")
-    memory_enforced = address_space.isdigit() and int(address_space) <= int(configuration["memory_bytes"])
-    environment["memory_limit_enforced"] = memory_enforced
+    address_space_enforced = address_space.isdigit() and int(address_space) <= int(configuration["memory_bytes"])
+    # RLIMIT_AS is an address-space cap, not a per-job resident-memory cgroup.
+    # Keep the stronger capability false until a delegated cgroup is created.
+    environment["address_space_limit_enforced"] = address_space_enforced
+    environment["memory_limit_enforced"] = False
     environment["address_space_limit"] = int(address_space) if address_space.isdigit() else None
-    environment["memory_limit_error"] = "" if memory_enforced else address_space
+    environment["memory_limit_error"] = "per_job_cgroup_unavailable"
+    environment["cgroup_v2_per_job_enforcement_available"] = False
     cpu_limit = observed.get("RLIMIT_CPU", "")
     file_limit = observed.get("RLIMIT_FSIZE", "")
     environment["cpu_limit_seconds"] = int(cpu_limit) if cpu_limit.isdigit() else None
@@ -493,3 +569,16 @@ def run_operator(
         baseline_source_sha256=_sha256_text(chosen_baseline),
         candidate_source_sha256=_sha256_text(candidate_source),
     )
+
+
+def run_operator(*args, **kwargs) -> RunReport:
+    """Run through the local provider and translate unavailable isolation into a rejected report."""
+    try:
+        return _run_operator(*args, **kwargs)
+    except SandboxUnavailable as exc:
+        operator = args[0] if args else kwargs.get("operator", "unknown")
+        report = _reject(operator, {}, exc.message + " " + str(exc.details.get("reason")))
+        report.environment["sandbox_error_code"] = exc.code
+        report.environment["sandbox_reason"] = exc.details.get("reason")
+        report.environment["sandbox_probe_returncode"] = exc.details.get("probe_returncode")
+        return report

@@ -9,6 +9,7 @@ from app.config import get_settings
 from app.core.engine import CANDIDATE_KERNEL, BASELINE_KERNEL, ExecutionOutcome, TimeBudgetExceeded, execute_sparse_gemm
 from app.core.errors import AppError
 from app.core.sparse_gemm import scipy_spgemm
+from app.engine.benchmarking.provenance import has_trusted_case_measurements, has_trusted_run_measurement
 from app.models import BenchmarkResult, Experiment, Run, SourceArtifact, User, VerificationResult
 from app.models.base import utcnow
 from app.repositories.access import current_suggestion, latest_source, operator_by_id, owned_experiment, owned_project, owned_run
@@ -53,6 +54,9 @@ def create_run(db: Session, user: User, experiment_id: UUID) -> RunResponse:
     source = latest_source(db, experiment.id, "baseline")
     if source is None:
         raise AppError(422, "source_required", "This experiment has no baseline source.")
+    if not get_settings().rq_async:
+        from app.engine.sandbox import require_sandbox
+        require_sandbox()
     active = db.scalar(
         select(Run.id).where(Run.experiment_id == experiment.id, Run.status.in_(("queued", "running")))
     )
@@ -209,6 +213,11 @@ def get_run_results(db: Session, user: User, run_id: UUID) -> RunResultsResponse
     run = owned_run(db, user.id, run_id)
     verification = db.scalar(select(VerificationResult).where(VerificationResult.run_id == run.id))
     benchmark = db.scalar(select(BenchmarkResult).where(BenchmarkResult.run_id == run.id))
+    trusted_measurement = benchmark is not None and has_trusted_run_measurement(
+        benchmark.timing_method,
+        None if verification is None else verification.cases,
+        run.execution_environment,
+    )
     return RunResultsResponse(
         run=run_response(run),
         verification=None if verification is None else VerificationResponse(
@@ -231,19 +240,19 @@ def get_run_results(db: Session, user: User, run_id: UUID) -> RunResultsResponse
             candidate_kernel_id=benchmark.candidate_kernel_id,
             timing_method=benchmark.timing_method,
             memory_method=benchmark.memory_method,
-            baseline_sample_seconds=benchmark.baseline_sample_seconds,
-            candidate_sample_seconds=benchmark.candidate_sample_seconds,
-            baseline_median_seconds=benchmark.baseline_median_seconds,
-            candidate_median_seconds=benchmark.candidate_median_seconds,
-            baseline_min_seconds=benchmark.baseline_min_seconds,
-            candidate_min_seconds=benchmark.candidate_min_seconds,
-            baseline_peak_tracemalloc_bytes=benchmark.baseline_peak_tracemalloc_bytes,
-            candidate_peak_tracemalloc_bytes=benchmark.candidate_peak_tracemalloc_bytes,
-            baseline_peak_rss_bytes=_env_int(run.execution_environment, "baseline_peak_rss_bytes"),
-            candidate_peak_rss_bytes=_env_int(run.execution_environment, "candidate_peak_rss_bytes"),
-            speedup=benchmark.speedup if verification is not None and verification.status == "pass" else None,
-            runtime_improvement_percent=_env_float(run.execution_environment, "runtime_improvement_percent") if verification is not None and verification.status == "pass" else None,
-            memory_reduction_percent=_env_float(run.execution_environment, "memory_reduction_percent") if verification is not None and verification.status == "pass" else None,
+            baseline_sample_seconds=benchmark.baseline_sample_seconds if trusted_measurement else None,
+            candidate_sample_seconds=benchmark.candidate_sample_seconds if trusted_measurement else None,
+            baseline_median_seconds=benchmark.baseline_median_seconds if trusted_measurement else None,
+            candidate_median_seconds=benchmark.candidate_median_seconds if trusted_measurement else None,
+            baseline_min_seconds=benchmark.baseline_min_seconds if trusted_measurement else None,
+            candidate_min_seconds=benchmark.candidate_min_seconds if trusted_measurement else None,
+            baseline_peak_tracemalloc_bytes=benchmark.baseline_peak_tracemalloc_bytes if trusted_measurement else None,
+            candidate_peak_tracemalloc_bytes=benchmark.candidate_peak_tracemalloc_bytes if trusted_measurement else None,
+            baseline_peak_rss_bytes=_env_int(run.execution_environment, "baseline_peak_rss_bytes") if trusted_measurement else None,
+            candidate_peak_rss_bytes=_env_int(run.execution_environment, "candidate_peak_rss_bytes") if trusted_measurement else None,
+            speedup=benchmark.speedup if trusted_measurement and verification.status == "pass" else None,
+            runtime_improvement_percent=_env_float(run.execution_environment, "runtime_improvement_percent") if trusted_measurement and verification.status == "pass" else None,
+            memory_reduction_percent=_env_float(run.execution_environment, "memory_reduction_percent") if trusted_measurement and verification.status == "pass" else None,
             created_at=benchmark.created_at,
         ),
     )
@@ -370,7 +379,12 @@ def persist_report(db: Session, run: Run, experiment: Experiment, report, candid
     headline = next((case for case in report.cases if case.name == "Configured input"), report.cases[0] if report.cases else None)
     baseline_rss = None if headline is None or headline.baseline_memory is None else headline.baseline_memory.peak_rss_bytes
     candidate_rss = None if headline is None or headline.candidate_memory is None else headline.candidate_memory.peak_rss_bytes
-    verified = report.verification_status == "pass" and report.execution_status == "succeeded"
+    trusted_cases = [case.model_dump(mode="json") for case in report.cases]
+    verified = (
+        report.verification_status == "pass"
+        and report.execution_status == "succeeded"
+        and has_trusted_case_measurements(trusted_cases)
+    )
     improvement = report.runtime_improvement_percent if verified else None
     memory_reduction = runtime_improvement_percent(
         None if baseline_rss is None else float(baseline_rss),
@@ -380,6 +394,7 @@ def persist_report(db: Session, run: Run, experiment: Experiment, report, candid
         **report.environment,
         "execution_status": report.execution_status,
         "verification_status": report.verification_status,
+        "measurement_verified": has_trusted_case_measurements(trusted_cases),
         "mean_absolute_error": report.mean_absolute_error,
         "runtime_improvement_percent": improvement,
         "memory_reduction_percent": memory_reduction,
@@ -395,7 +410,7 @@ def persist_report(db: Session, run: Run, experiment: Experiment, report, candid
     run.updated_at = utcnow()
     if report.execution_status == "rejected":
         run.status = "failed"
-        run.error_code = "rejected"
+        run.error_code = str(report.environment.get("sandbox_error_code") or "rejected")
         run.error_message = (report.rejection_reason or "The run configuration was rejected.")[:2000]
         experiment.status = "failed"
     elif report.execution_status == "failed":
@@ -426,7 +441,7 @@ def persist_report(db: Session, run: Run, experiment: Experiment, report, candid
             status=verification_status,
             max_abs_error=report.max_absolute_error,
             max_rel_error=report.max_relative_error,
-            cases=[case.model_dump(mode="json") for case in report.cases],
+            cases=trusted_cases,
         )
     )
     if headline is not None and headline.baseline is not None and headline.candidate is not None and headline.baseline.median is not None and headline.candidate.median is not None:
@@ -435,8 +450,8 @@ def persist_report(db: Session, run: Run, experiment: Experiment, report, candid
                 run_id=run.id,
                 baseline_kernel_id="baseline",
                 candidate_kernel_id="candidate",
-                timing_method="perf_counter",
-                memory_method="rss+tracemalloc",
+                timing_method="host_wall_process",
+                memory_method="not-collected",
                 baseline_sample_seconds=headline.baseline.samples,
                 candidate_sample_seconds=headline.candidate.samples,
                 baseline_median_seconds=headline.baseline.median,

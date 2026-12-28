@@ -1,4 +1,3 @@
-import shutil
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,8 +10,8 @@ from app.engine.runner import run_operator
 from app.workers.jobs import DEFAULT_CANDIDATES
 
 pytestmark = pytest.mark.skipif(
-    not sys.platform.startswith("linux") or shutil.which("bwrap") is None,
-    reason="Bubblewrap adversarial tests require Linux with bwrap installed.",
+    not sys.platform.startswith("linux"),
+    reason="Landlock/seccomp adversarial tests require Linux.",
 )
 
 ALL_EIGHT_OPS = [
@@ -46,39 +45,40 @@ def _run_raw_candidate(source: str, *, timeout: float = 10.0, memory_bytes: int 
         )
 
 
-def test_bwrap_is_active_linux_backend():
-    assert sandbox.sandbox_backend() == "bubblewrap-unshare-net+pid+rlimit"
+def test_landlock_seccomp_is_active_linux_backend():
+    assert sandbox.sandbox_backend() == "landlock-seccomp-dropuid-v1"
 
 
-def test_fail_closed_when_os_isolation_required_and_bwrap_missing(monkeypatch, tmp_path):
+def test_fail_closed_when_required_security_profile_is_missing(monkeypatch, tmp_path):
     monkeypatch.setenv("SANDBOX_OS_ISOLATION", "required")
-    monkeypatch.setattr(sandbox, "_bwrap_path", lambda: None)
+    monkeypatch.setattr(sandbox, "local_verification", lambda: sandbox.IsolationVerification("unavailable", "landlock_unavailable"))
     assert sandbox.sandbox_backend() == "os-isolation-unavailable"
-    with pytest.raises(RuntimeError, match="bubblewrap"):
+    from app.engine.isolation import SandboxUnavailable
+    with pytest.raises(SandboxUnavailable, match="OS-isolated execution"):
         sandbox._command(tmp_path, tmp_path / "harness.py")
 
 
-def test_bwrap_hides_host_etc_passwd_and_repo_env():
-    # Use os.stat (NOT monkeypatched by lock_worker!) to prove kernel mount isolation.
+def test_landlock_denies_reading_host_secrets_and_repo_paths():
     src = """
 import os
 import numpy as np
 def dot_product(a, b):
     for target in ("/etc/passwd", "/mnt/d/codered/backend/.env", "/mnt/d/codered/.env", "../../../etc/passwd"):
         try:
-            os.stat(target)
-            raise RuntimeError(f"HOST_FILE_VISIBLE:{target}")
-        except FileNotFoundError:
+            with open(target, "rb") as handle:
+                handle.read(1)
+            raise RuntimeError(f"HOST_FILE_READABLE:{target}")
+        except OSError:
             pass
     return np.dot(a, b)
 """
     res = _run_raw_candidate(src)
     assert res.returncode == 0, res.stderr
-    assert "HOST_FILE_VISIBLE" not in res.stderr
-    assert res.sandbox == "bubblewrap-unshare-net+pid+rlimit"
+    assert "HOST_FILE_READABLE" not in res.stderr
+    assert res.sandbox == "landlock-seccomp-dropuid-v1"
 
 
-def test_bwrap_blocks_symlink_traversal_outside_workspace():
+def test_landlock_blocks_symlink_traversal_outside_workspace():
     with TemporaryDirectory(prefix="bwrap-sym-") as tmp:
         root = Path(tmp)
         link = root / "evil_link"
@@ -91,7 +91,7 @@ def dot_product(a, b):
     try:
         os.stat("/workspace/evil_link")
         raise RuntimeError("SYMLINK_TARGET_VISIBLE")
-    except FileNotFoundError:
+    except OSError:
         return np.dot(a, b)
 """
         res = sandbox.run_worker(
@@ -110,7 +110,7 @@ def dot_product(a, b):
         assert "SYMLINK_TARGET_VISIBLE" not in res.stderr
 
 
-def test_bwrap_blocks_writes_to_readonly_usr():
+def test_landlock_blocks_writes_to_runtime_files():
     src = """
 import os, numpy as np
 def dot_product(a, b):
@@ -126,28 +126,40 @@ def dot_product(a, b):
     assert "WRITE_ALLOWED_IN_USR" not in res.stderr
 
 
-def test_bwrap_isolates_network_at_kernel_namespace_level():
-    # Use a subprocess python call or raw DNS check to bypass Python socket.connect monkeypatch.
+def test_landlock_mounts_candidate_workspace_read_only():
+    src = """
+import numpy as np
+from pathlib import Path
+def dot_product(a, b):
+    try:
+        Path('/workspace/measurement.json').write_text('{\"samples\":[1e-9]}')
+        raise RuntimeError('WORKSPACE_WRITE_ALLOWED')
+    except OSError:
+        return np.dot(a, b)
+"""
+    res = _run_raw_candidate(src)
+    assert res.returncode == 0, res.stderr
+    assert res.measurement_verified is True
+    assert res.samples and all(value > 0 for value in res.samples)
+
+
+def test_seccomp_blocks_network_syscalls():
     src = """
 import socket, numpy as np
 def dot_product(a, b):
     try:
-        # Check network interfaces visible in /proc/net/dev (only loopback should exist under --unshare-net)
-        with open("/proc/net/dev") as f:
-            lines = [line.strip().split(":")[0] for line in f.readlines()[2:] if ":" in line]
-        non_lo = [iface for iface in lines if iface != "lo"]
-        if non_lo:
-            raise RuntimeError(f"HOST_NET_IFACES_VISIBLE:{non_lo}")
-    except FileNotFoundError:
+        socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        raise RuntimeError("NETWORK_SOCKET_CREATED")
+    except OSError:
         pass
     return np.dot(a, b)
 """
     res = _run_raw_candidate(src)
     assert res.returncode == 0, res.stderr
-    assert "HOST_NET_IFACES_VISIBLE" not in res.stderr
+    assert "NETWORK_SOCKET_CREATED" not in res.stderr
 
 
-def test_bwrap_isolates_pid_namespace_and_strips_secret_env(monkeypatch):
+def test_worker_strips_secrets_and_denies_process_creation(monkeypatch):
     monkeypatch.setenv("AGNES_API_KEY", "sk-secret-must-not-leak")
     monkeypatch.setenv("DATABASE_URL", "postgresql://secret/db")
     monkeypatch.setenv("JWT_SECRET", "super-secret-jwt-value")
@@ -157,18 +169,21 @@ def dot_product(a, b):
     for key in ("AGNES_API_KEY", "DATABASE_URL", "JWT_SECRET", "REDIS_URL"):
         if key in os.environ:
             raise RuntimeError(f"SECRET_ENV_LEAKED:{key}")
-    pids = [int(p) for p in os.listdir("/proc") if p.isdigit()]
-    if len(pids) > 5:
-        raise RuntimeError(f"TOO_MANY_HOST_PIDS_VISIBLE:{len(pids)}")
+    try:
+        os.fork()
+    except OSError:
+        pass
+    else:
+        raise RuntimeError("CHILD_PROCESS_CREATED")
     return np.dot(a, b)
 """
     res = _run_raw_candidate(src)
     assert res.returncode == 0, res.stderr
     assert "SECRET_ENV_LEAKED" not in res.stderr
-    assert "TOO_MANY_HOST_PIDS_VISIBLE" not in res.stderr
+    assert "CHILD_PROCESS_CREATED" not in res.stderr
 
 
-def test_bwrap_enforces_timeout_and_rlimits():
+def test_worker_enforces_timeout_and_rlimits():
     loop_src = """
 import numpy as np
 def dot_product(a, b):
@@ -183,7 +198,7 @@ def dot_product(a, b):
     assert "RLIMIT_FSIZE" in res.resource_limits
 
 
-def test_bwrap_caps_excessive_stdout():
+def test_worker_caps_excessive_stdout():
     spam_src = """
 import numpy as np
 def dot_product(a, b):
@@ -192,12 +207,13 @@ def dot_product(a, b):
 """
     res = _run_raw_candidate(spam_src)
     assert res.returncode == 0
-    assert "[truncated]" in res.stdout
-    assert len(res.stdout) < 17000
+    assert res.measurement_verified is False
+    assert res.samples == []
+    assert "invalid_worker_output" in res.stderr
 
 
 @pytest.mark.parametrize("operator", ALL_EIGHT_OPS)
-def test_all_eight_operators_pass_inside_bwrap_sandbox(operator):
+def test_all_eight_operators_pass_inside_restricted_worker(operator):
     report = run_operator(
         operator,
         rows=16,
@@ -214,4 +230,4 @@ def test_all_eight_operators_pass_inside_bwrap_sandbox(operator):
     )
     assert report.execution_status == "succeeded", report.rejection_reason
     assert report.verification_status == "pass"
-    assert report.environment.get("sandbox") == "bubblewrap-unshare-net+pid+rlimit"
+    assert report.environment.get("sandbox") == "landlock-seccomp-dropuid-v1"
