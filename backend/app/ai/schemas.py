@@ -57,7 +57,7 @@ class CandidateGenerationRequest(BaseModel):
     instructions: str = Field(default="", max_length=4000)
     top_p: float = Field(default=0.9, gt=0.0, le=1.0)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
-    max_tokens: int = Field(default=1024, ge=64, le=4096)
+    max_tokens: int = Field(default=4096, ge=64, le=8192)
     num_candidates: Literal[5] = 5
 
     @field_validator("source_code")

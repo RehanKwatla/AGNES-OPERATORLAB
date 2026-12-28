@@ -180,6 +180,19 @@ def generate_candidates(
             completion_tokens = record.completion_tokens if idx == 0 and len(record.choices) == 1 else None
             try:
                 raw_text = choice_text(choice)
+                if not raw_text.strip():
+                    finish_reason = choice.get("finish_reason") if isinstance(choice, dict) else None
+                    msg = choice.get("message") if isinstance(choice, dict) else None
+                    has_reasoning = isinstance(msg, dict) and bool(msg.get("reasoning_content"))
+                    if finish_reason == "length" and has_reasoning:
+                        raise ValueError(
+                            f"Completion truncated (finish_reason='length') after exhausting max_tokens={request.max_tokens} "
+                            "on reasoning_content; no text output returned."
+                        )
+                    if finish_reason == "length":
+                        raise ValueError(
+                            f"Completion truncated (finish_reason='length', max_tokens={request.max_tokens}) with empty content."
+                        )
                 source_code, strategy = extract_candidate_payload(raw_text)
             except Exception as exc:
                 candidates.append(

@@ -189,3 +189,44 @@ def test_ranking_is_deterministic_and_breaks_ties_by_lower_error():
         assert by_id[id_a].rank == 1
         assert by_id[id_b].rank == 2
         assert by_id[id_fail].rank is None
+
+
+def test_reasoning_truncation_diagnostic_does_not_leak_reasoning_content(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "agnes_api_key", "test-key")
+    secret_thought = "PRIVATE_INTERNAL_REASONING_TEXT"
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "reason-trunc",
+                "model": settings.agnes_model,
+                "choices": [
+                    {
+                        "index": i,
+                        "finish_reason": "length",
+                        "message": {"role": "assistant", "content": "", "reasoning_content": secret_thought},
+                    }
+                    for i in range(5)
+                ],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 5120},
+            },
+        )
+
+    req = CandidateGenerationRequest(source_code=SPARSE_BASE, max_tokens=1024)
+    res = generate_candidates(req, operator="sparse-gemm", rows=16, cols=16, inner_dim=16, density=0.2, transport=httpx.MockTransport(handler))
+    assert res.batch.generation_status == "failed"
+    for cand in res.batch.candidates:
+        assert cand.error_code == "agnes_malformed"
+        assert "finish_reason='length'" in (cand.error_message or "")
+        assert "reasoning_content" in (cand.error_message or "")
+        assert secret_thought not in (cand.error_message or "")
+
+
+def test_agnes_timeout_default_accommodates_live_reasoning_batches():
+    from app.config import Settings
+
+    cfg = Settings(database_url="sqlite:///:memory:", jwt_secret="unit-test-secret-12345")
+    assert cfg.agnes_timeout_seconds == 60.0
+

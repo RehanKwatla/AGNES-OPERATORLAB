@@ -144,7 +144,7 @@ def generate_completions(
     *,
     temperature: float = 0.7,
     top_p: float = 0.9,
-    max_tokens: int = 1024,
+    max_tokens: int = 4096,
     n: int = 5,
     transport: httpx.BaseTransport | None = None,
 ) -> MultiCompletionResponse:

@@ -110,7 +110,7 @@ def test_payload_propagates_locked_nucleus_sampling_config(monkeypatch):
     assert captured[0]["n"] == 5
     assert captured[0]["top_p"] == 0.9
     assert captured[0]["temperature"] == 0.7
-    assert captured[0]["max_tokens"] == 1024
+    assert captured[0]["max_tokens"] == 4096
     assert result.batch.generated_candidates == 5
     assert result.batch.fallback_used is False
 

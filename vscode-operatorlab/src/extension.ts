@@ -1,5 +1,5 @@
 import * as vscode from 'vscode'
-import { analyzeLocalSelection } from './analyzer'
+import { analyzeLocalSelection, SUPPORTED_OPERATOR_REGISTRY, type SupportedOperatorCode } from './analyzer'
 import { AgnesApiClient } from './apiClient'
 import { AuthService } from './auth'
 import { classifyCandidateStatus, formatSpeedup } from './candidateParser'
@@ -774,7 +774,7 @@ export function activate(context: vscode.ExtensionContext) {
         const supportedExps = experiments.filter(
           e =>
             e.operator_code === currentAnalysis?.operatorCode &&
-            ['sparse-gemm', 'dot-product', 'layer-normalization'].includes(e.operator_code),
+            e.operator_code in SUPPORTED_OPERATOR_REGISTRY,
         )
         if (supportedExps.length === 0) {
           vscode.window.showWarningMessage(
@@ -782,12 +782,8 @@ export function activate(context: vscode.ExtensionContext) {
           )
           return
         }
-        const targetFn: 'sparse_gemm' | 'dot_product' | 'layer_norm' =
-          currentAnalysis.operatorCode === 'dot-product'
-            ? 'dot_product'
-            : currentAnalysis.operatorCode === 'layer-normalization'
-              ? 'layer_norm'
-              : 'sparse_gemm'
+        const opCode = currentAnalysis.operatorCode as SupportedOperatorCode
+        const targetFn = SUPPORTED_OPERATOR_REGISTRY[opCode].functionName
         const pick = await vscode.window.showQuickPick(
           supportedExps.map(e => ({
             label: e.name,
@@ -817,7 +813,7 @@ export function activate(context: vscode.ExtensionContext) {
               instructions,
               top_p: 0.9,
               temperature: 0.7,
-              max_tokens: 1024,
+              max_tokens: 4096,
               num_candidates: 5,
             })
             await ensurePanel()

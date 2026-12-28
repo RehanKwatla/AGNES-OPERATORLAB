@@ -315,7 +315,7 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
         instructions=batch.instructions or "",
         top_p=float(cfg.get("top_p", 0.9)),
         temperature=float(cfg.get("temperature", 0.7)),
-        max_tokens=int(cfg.get("max_tokens", 1024)),
+        max_tokens=int(cfg.get("max_tokens", 4096)),
         num_candidates=int(cfg.get("num_candidates", 5)),
     )
 

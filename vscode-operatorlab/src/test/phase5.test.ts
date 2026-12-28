@@ -10,9 +10,19 @@ describe('Phase 5 Layer Normalization support in VS Code extension', () => {
     assert.equal(res.compatibleWithBackend, true)
   })
 
-  it('keeps blocked-gemm disabled for generation', () => {
-    const dense = analyzeLocalSelection('def dense_gemm(A, B):\n    return A @ B\n')
-    assert.equal(dense.operatorCode, 'blocked-gemm')
-    assert.equal(dense.compatibleWithBackend, false)
+  it('supports all 8 backend-enabled operators including blocked-gemm', () => {
+    const cases: Array<[string, string]> = [
+      ['def dense_gemm(A, B):\n    return A @ B\n', 'blocked-gemm'],
+      ['def tree_reduction(values, _unused=None):\n    return values\n', 'tree-reduction'],
+      ['def prefix_scan(values, _unused=None):\n    return values\n', 'prefix-scan'],
+      ['def fir_convolution(signal, kernel):\n    return signal\n', 'fir-convolution'],
+      ['def finite_difference(values, _unused=None):\n    return values\n', 'finite-difference'],
+    ]
+    for (const [src, code] of cases) {
+      const res = analyzeLocalSelection(src)
+      assert.equal(res.operatorCode, code)
+      assert.equal(res.executable, true)
+      assert.equal(res.compatibleWithBackend, true)
+    }
   })
 })

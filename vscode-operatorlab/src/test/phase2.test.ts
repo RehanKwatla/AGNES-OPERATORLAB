@@ -12,7 +12,7 @@ describe('Phase 2 multi-operator detection', () => {
     const dense = analyzeLocalSelection('def dense_gemm(A, B):\n    return A @ B\n')
     assert.equal(dense.operatorCode, 'blocked-gemm')
     assert.equal(dense.executable, true)
-    assert.equal(dense.compatibleWithBackend, false)
+    assert.equal(dense.compatibleWithBackend, true)
 
     const dot = analyzeLocalSelection('def dot_product(a, b):\n    return sum(a * b)\n')
     assert.equal(dot.operatorCode, 'dot-product')

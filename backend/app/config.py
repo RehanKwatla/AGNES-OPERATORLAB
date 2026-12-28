@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     agnes_base_url: str = "https://apihub.agnes-ai.com/v1"
     agnes_api_key: str = ""
     agnes_model: str = "agnes-2.5-flash"
-    agnes_timeout_seconds: float = 30.0
+    agnes_timeout_seconds: float = 60.0
     nucleus_sampling_enabled: bool = True
 
     @field_validator("database_url")
