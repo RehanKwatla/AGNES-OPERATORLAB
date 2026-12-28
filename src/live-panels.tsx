@@ -1104,7 +1104,7 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
           <p>Resident set (RSS) baseline: <b>{formatBytes(benchmark.baseline_peak_rss_bytes)}</b>, candidate: <b>{formatBytes(benchmark.candidate_peak_rss_bytes)}</b>.</p>
           <p>tracemalloc baseline: <b>{formatBytes(benchmark.baseline_peak_tracemalloc_bytes)}</b>, candidate: <b>{formatBytes(benchmark.candidate_peak_tracemalloc_bytes)}</b>. RSS and tracemalloc are distinct measurements.</p>
           <p>Memory change: <b>{verified && benchmark.memory_reduction_percent != null ? `${benchmark.memory_reduction_percent.toFixed(2)}%` : '—'}</b></p>
-          <p>Candidate samples: {benchmark.candidate_sample_seconds.map(value => formatSeconds(value)).join(', ')}</p>
+          <p>Candidate samples: {(benchmark.candidate_sample_seconds ?? []).map(value => formatSeconds(value)).join(', ') || 'Withheld or unavailable'}</p>
           <button className="text-link" style={{ marginTop: 12 }} onClick={() => go('Experiment History')}>View experiment history <ArrowRight size={13}/></button>
         </section>
       </div>

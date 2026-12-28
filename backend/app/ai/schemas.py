@@ -131,7 +131,24 @@ class CandidateBatch(BaseModel):
     candidates: list[GeneratedCandidate] = Field(default_factory=list)
 
 
+class ProviderUsageRequest(BaseModel):
+    request_index: int
+    provider_name: str
+    model_name: str
+    response_id: str | None = None
+    candidate_ids: list[str] = Field(default_factory=list)
+    request_status: Literal["succeeded", "failed"]
+    usage_status: Literal["reported", "partial", "usage_unavailable"]
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+    cached_tokens: int | None = None
+    retry_count: int | None = None
+    error_code: str | None = None
+
+
 class CandidateGenerationResult(BaseModel):
     batch: CandidateBatch
     duration_ms: int
     created_at: str
+    provider_usage: list[ProviderUsageRequest] = Field(default_factory=list)

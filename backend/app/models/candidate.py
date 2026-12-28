@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -114,4 +114,35 @@ class CandidateEvaluation(Base):
     rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
     execution_environment: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     cases: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProviderRequestUsage(Base):
+    """One durable row per provider request represented by an actual provider response/error."""
+    __tablename__ = "provider_request_usage"
+    __table_args__ = (
+        UniqueConstraint("batch_id", "request_index", name="uq_provider_request_usage_batch_index"),
+        CheckConstraint("request_status IN ('succeeded', 'failed')", name="request_status"),
+        CheckConstraint("usage_status IN ('reported', 'partial', 'usage_unavailable')", name="usage_status"),
+        CheckConstraint("input_tokens IS NULL OR input_tokens >= 0", name="input_tokens_nonnegative"),
+        CheckConstraint("output_tokens IS NULL OR output_tokens >= 0", name="output_tokens_nonnegative"),
+        CheckConstraint("total_tokens IS NULL OR total_tokens >= 0", name="total_tokens_nonnegative"),
+        CheckConstraint("cached_tokens IS NULL OR cached_tokens >= 0", name="cached_tokens_nonnegative"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    batch_id: Mapped[UUID] = mapped_column(ForeignKey("candidate_batches.id", ondelete="CASCADE"), index=True)
+    request_index: Mapped[int] = mapped_column(Integer)
+    provider_name: Mapped[str] = mapped_column(String(128))
+    model_name: Mapped[str] = mapped_column(String(128))
+    response_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    candidate_ids: Mapped[list] = mapped_column(JSONB, default=list)
+    request_status: Mapped[str] = mapped_column(String(16))
+    usage_status: Mapped[str] = mapped_column(String(32))
+    input_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cached_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    retry_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -93,6 +93,34 @@ def test_generate_five_candidates_with_duplicates_and_invalid(monkeypatch):
     assert len(c0.content_sha256) == 64
 
 
+def test_provider_usage_missing_is_explicit_and_not_zero(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "agnes_api_key", "mock-key")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        choices = [
+            {"index": index, "message": {"content": json.dumps({"source": f"def sparse_gemm(A, B):\n    v={index}\n    return A @ B\n"})}}
+            for index in range(5)
+        ]
+        return httpx.Response(200, json={"id": "no-usage", "model": settings.agnes_model, "choices": choices})
+
+    result = generate_candidates(
+        CandidateGenerationRequest(source_code=BASELINE),
+        rows=8,
+        cols=8,
+        inner_dim=8,
+        density=0.2,
+        transport=httpx.MockTransport(handler),
+    )
+    assert len(result.provider_usage) == 1
+    usage = result.provider_usage[0]
+    assert usage.response_id == "no-usage"
+    assert usage.usage_status == "usage_unavailable"
+    assert usage.input_tokens is None
+    assert usage.output_tokens is None
+    assert all(candidate.prompt_tokens is None and candidate.completion_tokens is None for candidate in result.batch.candidates)
+
+
 def test_correctness_first_ranking_rejects_faster_incorrect_and_unverified():
     batch_id = uuid4()
     trusted_cases = [{
@@ -240,6 +268,8 @@ def test_execute_candidate_batch_preserves_app_error_codes(monkeypatch):
     from app.core.errors import AppError
     from app.workers import jobs
 
+    monkeypatch.setattr("app.engine.sandbox.require_sandbox", lambda: None)
+
     batch = SimpleNamespace(
         id=uuid4(),
         status="queued",
@@ -252,6 +282,7 @@ def test_execute_candidate_batch_preserves_app_error_codes(monkeypatch):
     class FakeSession:
         def __init__(self):
             self.committed = False
+            self.added = []
 
         def get(self, _model, _pk):
             return batch
@@ -265,7 +296,11 @@ def test_execute_candidate_batch_preserves_app_error_codes(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(jobs, "SessionLocal", lambda: FakeSession())
+        def add(self, value):
+            self.added.append(value)
+
+    db = FakeSession()
+    monkeypatch.setattr(jobs, "SessionLocal", lambda: db)
 
     def raise_unconfigured(_db, _batch):
         raise AppError(503, "agnes_unconfigured", "AGNES_API_KEY is not configured on the server.")
@@ -275,6 +310,7 @@ def test_execute_candidate_batch_preserves_app_error_codes(monkeypatch):
     assert batch.status == "failed"
     assert batch.error_code == "agnes_unconfigured"
     assert "AGNES_API_KEY" in (batch.error_message or "")
+    assert db.added == []  # configuration failure means no provider request was made
 
     batch.status = "queued"
     batch.error_code = None
@@ -288,3 +324,7 @@ def test_execute_candidate_batch_preserves_app_error_codes(monkeypatch):
     assert batch.status == "failed"
     assert batch.error_code == "agnes_unauthorized"
     assert batch.error_message == "Agnes rejected the server API key."
+    assert len(db.added) == 1
+    assert db.added[0].request_status == "failed"
+    assert db.added[0].usage_status == "usage_unavailable"
+    assert db.added[0].input_tokens is None

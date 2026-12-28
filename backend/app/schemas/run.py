@@ -97,6 +97,8 @@ class BenchmarkResponse(BaseModel):
     runtime_improvement_percent: float | None = None
     memory_reduction_percent: float | None = None
     measurement_status: str
+    baseline_metadata: dict | None = None
+    reliability: dict | None = None
     created_at: datetime
 
 

@@ -24,14 +24,17 @@ class ProviderCompletionRecord:
     choices: list[dict]
     prompt_tokens: int | None
     completion_tokens: int | None
-    retry_count: int
+    retry_count: int | None
     error_code: str | None = None
     error_message: str | None = None
+    total_tokens: int | None = None
+    cached_tokens: int | None = None
 
 
 @dataclass
 class MultiCompletionResponse:
     records: list[ProviderCompletionRecord] = field(default_factory=list)
+    telemetry_records: list[ProviderCompletionRecord] = field(default_factory=list)
     fallback_used: bool = False
     unsupported_n_reason: str | None = None
 
@@ -96,7 +99,7 @@ def _post_chat_completion(
     try:
         body = response.json()
     except ValueError as exc:
-        raise AppError(502, "agnes_malformed", "Agnes returned a response that was not JSON.") from exc
+        raise AppError(502, "agnes_malformed", "Agnes returned a response that was not JSON.", {"retry_count": retries}) from exc
     return body, retries
 
 
@@ -130,13 +133,19 @@ def chat(
     return _post_chat_completion(payload, transport=transport)
 
 
-def _extract_usage(body: dict, default_model: str) -> tuple[str | None, str, int | None, int | None]:
+def _extract_usage(body: dict, default_model: str) -> tuple[str | None, str, int | None, int | None, int | None, int | None]:
     usage = body.get("usage") if isinstance(body, dict) else None
-    prompt_tokens = usage.get("prompt_tokens") if isinstance(usage, dict) and isinstance(usage.get("prompt_tokens"), int) else None
-    completion_tokens = usage.get("completion_tokens") if isinstance(usage, dict) and isinstance(usage.get("completion_tokens"), int) else None
+    def token_count(value) -> int | None:
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+    prompt_tokens = token_count(usage.get("prompt_tokens")) if isinstance(usage, dict) else None
+    completion_tokens = token_count(usage.get("completion_tokens")) if isinstance(usage, dict) else None
+    total_tokens = token_count(usage.get("total_tokens")) if isinstance(usage, dict) else None
+    prompt_details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
+    cached_tokens = token_count(prompt_details.get("cached_tokens")) if isinstance(prompt_details, dict) else None
     response_id = body.get("id") if isinstance(body.get("id"), str) else None
     model = body.get("model") if isinstance(body.get("model"), str) else default_model
-    return response_id, model, prompt_tokens, completion_tokens
+    return response_id, model, prompt_tokens, completion_tokens, total_tokens, cached_tokens
 
 
 def generate_completions(
@@ -165,16 +174,19 @@ def generate_completions(
 
     if n == 1:
         body, retries = _post_chat_completion(base_payload, transport=transport)
-        resp_id, model, pt, ct = _extract_usage(body, settings.agnes_model)
+        resp_id, model, pt, ct, tt, cached = _extract_usage(body, settings.agnes_model)
         choices = body.get("choices") if isinstance(body.get("choices"), list) else []
+        record = ProviderCompletionRecord(resp_id, model, choices, pt, ct, retries, total_tokens=tt, cached_tokens=cached)
         return MultiCompletionResponse(
-            records=[ProviderCompletionRecord(resp_id, model, choices, pt, ct, retries)],
+            records=[record],
+            telemetry_records=[record],
             fallback_used=False,
         )
 
     # Probe provider-supported `n` in a single request first.
     probe_payload = {**base_payload, "n": n}
     last_probe_response: list[httpx.Response] = []
+    probe_retry_count: int | None = None
 
     def probe_request():
         with httpx.Client(transport=transport, timeout=settings.agnes_timeout_seconds) as client:
@@ -192,38 +204,43 @@ def generate_completions(
         try:
             body = response.json()
         except ValueError as exc:
-            raise AppError(502, "agnes_malformed", "Agnes returned a response that was not JSON.") from exc
+            raise AppError(502, "agnes_malformed", "Agnes returned a response that was not JSON.", {"retry_count": retries}) from exc
         choices = body.get("choices") if isinstance(body.get("choices"), list) else []
-        resp_id, model, pt, ct = _extract_usage(body, settings.agnes_model)
+        resp_id, model, pt, ct, tt, cached = _extract_usage(body, settings.agnes_model)
         if len(choices) >= n:
+            record = ProviderCompletionRecord(resp_id, model, choices[:n], pt, ct, retries, total_tokens=tt, cached_tokens=cached)
             return MultiCompletionResponse(
-                records=[ProviderCompletionRecord(resp_id, model, choices[:n], pt, ct, retries)],
+                records=[record],
+                telemetry_records=[record],
                 fallback_used=False,
             )
         # Provider accepted request without error, but returned fewer than `n` choices (e.g. ignored or capped `n`).
         if 0 < len(choices) < n:
-            records = [ProviderCompletionRecord(resp_id, model, choices, pt, ct, retries)]
+            records = [ProviderCompletionRecord(resp_id, model, choices, pt, ct, retries, total_tokens=tt, cached_tokens=cached)]
             remaining = n - len(choices)
             for _ in range(remaining):
                 try:
                     fb_body, fb_retries = _post_chat_completion(base_payload, transport=transport)
-                    fb_id, fb_model, fb_pt, fb_ct = _extract_usage(fb_body, settings.agnes_model)
+                    fb_id, fb_model, fb_pt, fb_ct, fb_tt, fb_cached = _extract_usage(fb_body, settings.agnes_model)
                     fb_choices = fb_body.get("choices") if isinstance(fb_body.get("choices"), list) else []
-                    records.append(ProviderCompletionRecord(fb_id, fb_model, fb_choices[:1], fb_pt, fb_ct, fb_retries))
+                    records.append(ProviderCompletionRecord(fb_id, fb_model, fb_choices[:1], fb_pt, fb_ct, fb_retries, total_tokens=fb_tt, cached_tokens=fb_cached))
                 except AppError as fb_exc:
                     records.append(
                         ProviderCompletionRecord(
-                            None, settings.agnes_model, [], None, None, 0,
+                            None, settings.agnes_model, [], None, None, fb_exc.details.get("retry_count"),
                             error_code=fb_exc.code, error_message=fb_exc.message,
                         )
                     )
             return MultiCompletionResponse(
                 records=records,
+                telemetry_records=records,
                 fallback_used=True,
                 unsupported_n_reason=f"Provider returned {len(choices)} choice(s) for n={n}; completed via controlled fallback.",
             )
+        record = ProviderCompletionRecord(resp_id, model, choices, pt, ct, retries, total_tokens=tt, cached_tokens=cached)
         return MultiCompletionResponse(
-            records=[ProviderCompletionRecord(resp_id, model, choices, pt, ct, retries)],
+            records=[record],
+            telemetry_records=[record],
             fallback_used=False,
         )
     except AppError as exc:
@@ -231,27 +248,39 @@ def generate_completions(
             raise
         if not last_probe_response:
             raise
+        probe_retry_count = exc.details.get("retry_count")
         unsupported, reason = _is_unsupported_param_error(last_probe_response[0], "n")
         if not unsupported:
             raise
 
     # Controlled fallback: `n` is unsupported -> execute `n` separate requests.
+    probe_record = ProviderCompletionRecord(
+        None,
+        settings.agnes_model,
+        [],
+        None,
+        None,
+        probe_retry_count,
+        error_code="agnes_unsupported_n",
+        error_message="Provider rejected multi-choice request parameter.",
+    )
     records: list[ProviderCompletionRecord] = []
     for _ in range(n):
         try:
             fb_body, fb_retries = _post_chat_completion(base_payload, transport=transport)
-            fb_id, fb_model, fb_pt, fb_ct = _extract_usage(fb_body, settings.agnes_model)
+            fb_id, fb_model, fb_pt, fb_ct, fb_tt, fb_cached = _extract_usage(fb_body, settings.agnes_model)
             fb_choices = fb_body.get("choices") if isinstance(fb_body.get("choices"), list) else []
-            records.append(ProviderCompletionRecord(fb_id, fb_model, fb_choices[:1], fb_pt, fb_ct, fb_retries))
+            records.append(ProviderCompletionRecord(fb_id, fb_model, fb_choices[:1], fb_pt, fb_ct, fb_retries, total_tokens=fb_tt, cached_tokens=fb_cached))
         except AppError as fb_exc:
             records.append(
                 ProviderCompletionRecord(
-                    None, settings.agnes_model, [], None, None, 0,
+                    None, settings.agnes_model, [], None, None, fb_exc.details.get("retry_count"),
                     error_code=fb_exc.code, error_message=fb_exc.message,
                 )
             )
     return MultiCompletionResponse(
         records=records,
+        telemetry_records=[probe_record, *records],
         fallback_used=True,
         unsupported_n_reason=reason or "Provider rejected parameter 'n'; executed controlled repeated requests.",
     )

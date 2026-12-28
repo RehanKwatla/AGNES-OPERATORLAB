@@ -96,9 +96,12 @@ def execute_run(run_id: str) -> None:
 
 
 def execute_candidate_batch(batch_id: str) -> None:
+    from urllib.parse import urlsplit
+
     from app.core.errors import AppError
+    from app.config import get_settings
     from app.engine.sandbox import require_sandbox
-    from app.models import CandidateBatch
+    from app.models import CandidateBatch, ProviderRequestUsage
     from app.services.candidates import run_candidate_batch_pipeline
 
     db = SessionLocal()
@@ -112,6 +115,29 @@ def execute_candidate_batch(batch_id: str) -> None:
         db.rollback()
         batch = db.get(CandidateBatch, UUID(batch_id))
         if batch is not None and batch.status in {"queued", "generating", "verifying"}:
+            provider_errors = {
+                "agnes_error", "agnes_unavailable", "agnes_timeout", "agnes_unauthorized", "agnes_malformed"
+            }
+            if exc.code in provider_errors:
+                settings = get_settings()
+                db.add(
+                    ProviderRequestUsage(
+                        batch_id=batch.id,
+                        request_index=0,
+                        provider_name=urlsplit(settings.agnes_base_url).hostname or "unknown",
+                        model_name=settings.agnes_model,
+                        response_id=None,
+                        candidate_ids=[],
+                        request_status="failed",
+                        usage_status="usage_unavailable",
+                        input_tokens=None,
+                        output_tokens=None,
+                        total_tokens=None,
+                        cached_tokens=None,
+                        retry_count=exc.details.get("retry_count"),
+                        error_code=exc.code,
+                    )
+                )
             batch.status = "failed"
             batch.error_code = exc.code
             batch.error_message = exc.message[:500]

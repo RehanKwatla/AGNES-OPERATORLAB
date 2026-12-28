@@ -1,4 +1,7 @@
 import platform
+import hashlib
+import json
+from datetime import timezone
 from uuid import UUID
 
 from redis.exceptions import RedisError
@@ -9,6 +12,7 @@ from app.config import get_settings
 from app.core.engine import CANDIDATE_KERNEL, BASELINE_KERNEL, ExecutionOutcome, TimeBudgetExceeded, execute_sparse_gemm
 from app.core.errors import AppError
 from app.core.sparse_gemm import scipy_spgemm
+from app.engine.benchmarking.reliability import classify_reliability
 from app.engine.benchmarking.provenance import has_trusted_case_measurements, has_trusted_run_measurement, measurement_status
 from app.models import BenchmarkResult, Experiment, Run, SourceArtifact, User, VerificationResult
 from app.models.base import utcnow
@@ -257,9 +261,92 @@ def get_run_results(db: Session, user: User, run_id: UUID) -> RunResultsResponse
                 None if verification is None else verification.cases,
                 trusted=trusted_measurement,
             ),
+            baseline_metadata=benchmark.baseline_metadata,
+            reliability=benchmark.reliability,
             created_at=benchmark.created_at,
         ),
     )
+
+
+def _fingerprint(value: dict) -> str:
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _benchmark_metadata(db: Session, run: Run, baseline: SourceArtifact | None, report, headline) -> tuple[dict, dict]:
+    source_sha = None if baseline is None else baseline.content_sha256
+    expected_source_id = run.config_snapshot.get("baseline_source_id")
+    expected_sha = run.config_snapshot.get("baseline_sha256")
+    observed_sha = report.baseline_source_sha256
+    if baseline is None:
+        validity = "missing"
+    elif str(baseline.id) != expected_source_id or source_sha != expected_sha or source_sha != observed_sha:
+        validity = "hash_mismatch"
+    else:
+        validity = "valid"
+
+    config_keys = (
+        "operator_code", "rows", "cols", "inner", "density", "seed", "dtype",
+        "atol", "rtol", "warmup", "samples", "timeout_seconds", "memory_bytes",
+    )
+    workload = {key: report.configuration.get(key) for key in config_keys}
+    environment_keys = ("python", "os", "machine", "processor", "numpy", "scipy", "blas", "timing_method", "device", "sandbox")
+    stable_environment = {key: report.environment.get(key) for key in environment_keys}
+    workload_fingerprint = _fingerprint(workload)
+    environment_fingerprint = _fingerprint(stable_environment)
+
+    previous = db.scalar(
+        select(BenchmarkResult)
+        .join(Run, BenchmarkResult.run_id == Run.id)
+        .where(Run.experiment_id == run.experiment_id, Run.created_at < run.created_at)
+        .order_by(Run.created_at.desc())
+        .limit(1)
+    )
+    previous_id = None
+    if previous is None:
+        comparability = "no_previous_run"
+    else:
+        previous_id = str(previous.run_id)
+        prior = previous.baseline_metadata
+        if not isinstance(prior, dict):
+            comparability = "unknown"
+        elif (
+            prior.get("source_sha256") == source_sha
+            and prior.get("workload_fingerprint") == workload_fingerprint
+            and prior.get("environment_fingerprint") == environment_fingerprint
+        ):
+            comparability = "comparable"
+        else:
+            comparability = "not_comparable"
+
+    baseline_metadata = {
+        "schema_version": 1,
+        "source_id": None if baseline is None else str(baseline.id),
+        "source_sha256": source_sha,
+        "selection_reason": "baseline source pinned to run when it was queued" if baseline is not None else "baseline source missing",
+        "validity_status": validity,
+        "source_created_at": None if baseline is None else baseline.created_at.isoformat(),
+        "source_age_seconds": None if baseline is None else max(
+            (run.created_at - (baseline.created_at if baseline.created_at.tzinfo else baseline.created_at.replace(tzinfo=timezone.utc))).total_seconds(),
+            0.0,
+        ),
+        "expiry_status": "no_expiry_policy_defined",
+        "warmup_calls_excluded": report.configuration.get("warmup"),
+        "sample_count": 0 if headline is None or headline.baseline is None else len(headline.baseline.samples),
+        "workload_fingerprint": workload_fingerprint,
+        "environment_fingerprint": environment_fingerprint,
+        "previous_run_comparability": comparability,
+        "previous_run_id": previous_id,
+    }
+    baseline_samples = [] if headline is None or headline.baseline is None else list(headline.baseline.samples)
+    candidate_samples = [] if headline is None or headline.candidate is None else list(headline.candidate.samples)
+    reliability = classify_reliability(
+        baseline_samples,
+        candidate_samples,
+        report.environment,
+        comparison_status=comparability,
+    )
+    return baseline_metadata, reliability
 
 
 def _env_float(environment: dict | None, key: str) -> float | None:
@@ -389,6 +476,7 @@ def persist_report(db: Session, run: Run, experiment: Experiment, report, candid
         and report.execution_status == "succeeded"
         and has_trusted_case_measurements(trusted_cases)
     )
+    baseline_metadata, reliability = _benchmark_metadata(db, run, baseline, report, headline)
     improvement = report.runtime_improvement_percent if verified else None
     memory_reduction = runtime_improvement_percent(
         None if baseline_rss is None else float(baseline_rss),
@@ -465,6 +553,8 @@ def persist_report(db: Session, run: Run, experiment: Experiment, report, candid
                 candidate_min_seconds=headline.candidate.median if headline.candidate.minimum is None else headline.candidate.minimum,
                 baseline_peak_tracemalloc_bytes=0 if headline.baseline_memory is None or headline.baseline_memory.peak_tracemalloc_bytes is None else headline.baseline_memory.peak_tracemalloc_bytes,
                 candidate_peak_tracemalloc_bytes=0 if headline.candidate_memory is None or headline.candidate_memory.peak_tracemalloc_bytes is None else headline.candidate_memory.peak_tracemalloc_bytes,
+                baseline_metadata=baseline_metadata,
+                reliability=reliability,
                 speedup=report.speedup if verified else None,
             )
         )

@@ -3,7 +3,7 @@ import os
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -24,7 +24,7 @@ from app.config import get_settings
 from app.core.capabilities import generation_supported_operators, get_capability
 from app.core.errors import AppError
 from app.engine.benchmarking.provenance import has_trusted_case_measurements, measurement_status
-from app.models import CandidateArtifact, CandidateBatch, CandidateEvaluation, Experiment, User
+from app.models import CandidateArtifact, CandidateBatch, CandidateEvaluation, Experiment, ProviderRequestUsage, User
 from app.models.base import utcnow
 from app.repositories.access import latest_source, operator_by_id, owned_experiment, owned_project
 from app.repositories.activity import log_activity
@@ -88,6 +88,47 @@ class CandidateDetailResponse(CandidateSummaryResponse):
     cases: list[dict] | None = None
 
 
+class ProviderRequestUsageResponse(BaseModel):
+    request_index: int
+    provider_name: str
+    model_name: str
+    response_id: str | None
+    candidate_ids: list[UUID]
+    request_status: str
+    usage_status: str
+    input_tokens: int | None
+    output_tokens: int | None
+    total_tokens: int | None
+    cached_tokens: int | None
+    retry_count: int | None
+    error_code: str | None
+
+
+class CandidateTokenUsageResponse(BaseModel):
+    candidate_id: UUID
+    request_index: int
+    usage_status: str
+    aggregation_scope: str
+    input_tokens: int | None
+    output_tokens: int | None
+    total_tokens: int | None
+    cached_tokens: int | None
+
+
+class BatchTokenUsageResponse(BaseModel):
+    usage_status: str = "pending"
+    request_count: int = 0
+    failed_request_count: int = 0
+    missing_usage_requests: int = 0
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+    cached_tokens: int | None = None
+    total_tokens_source: str | None = None
+    requests: list[ProviderRequestUsageResponse] = Field(default_factory=list)
+    candidate_usage: list[CandidateTokenUsageResponse] = Field(default_factory=list)
+
+
 class CandidateBatchResponse(BaseModel):
     batch_id: UUID
     experiment_id: UUID
@@ -113,6 +154,7 @@ class CandidateBatchResponse(BaseModel):
     finished_at: datetime | None
     created_at: datetime
     candidates: list[CandidateSummaryResponse] = []
+    token_usage: BatchTokenUsageResponse = Field(default_factory=BatchTokenUsageResponse)
 
 
 def _evaluation_is_trusted(ev: CandidateEvaluation | None) -> bool:
@@ -390,6 +432,26 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
         artifacts.append(artifact)
     db.flush()
 
+    for usage in gen_result.provider_usage:
+        db.add(
+            ProviderRequestUsage(
+                batch_id=batch.id,
+                request_index=usage.request_index,
+                provider_name=usage.provider_name,
+                model_name=usage.model_name,
+                response_id=usage.response_id,
+                candidate_ids=usage.candidate_ids,
+                request_status=usage.request_status,
+                usage_status=usage.usage_status,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                total_tokens=usage.total_tokens,
+                cached_tokens=usage.cached_tokens,
+                retry_count=usage.retry_count,
+                error_code=usage.error_code,
+            )
+        )
+
     baseline_source = baseline.content if baseline is not None else source_code
     warmup = int(os.environ.get("OPERATORLAB_WARMUP", "1"))
     samples = int(os.environ.get("OPERATORLAB_SAMPLES", "3"))
@@ -532,6 +594,77 @@ def get_candidate_batch_detail(db: Session, user: User, batch_id: UUID) -> Candi
         finished_at=batch.finished_at,
         created_at=batch.created_at,
         candidates=summaries,
+        token_usage=_batch_token_usage(db, batch),
+    )
+
+
+def _batch_token_usage(db: Session, batch: CandidateBatch) -> BatchTokenUsageResponse:
+    records = db.scalars(
+        select(ProviderRequestUsage)
+        .where(ProviderRequestUsage.batch_id == batch.id)
+        .order_by(ProviderRequestUsage.request_index.asc())
+    ).all()
+    if not records:
+        active = batch.status in {"queued", "generating", "verifying"}
+        return BatchTokenUsageResponse(usage_status="pending" if active else "usage_unavailable")
+
+    def complete_sum(field: str) -> int | None:
+        values = [getattr(record, field) for record in records]
+        if any(value is None for value in values):
+            return None
+        if any(record.request_status != "succeeded" or record.retry_count != 0 for record in records):
+            return None
+        return sum(values)
+
+    known_counts = any(
+        value is not None
+        for record in records
+        for value in (record.input_tokens, record.output_tokens, record.total_tokens, record.cached_tokens)
+    )
+    all_usage_reported = all(record.usage_status == "reported" for record in records)
+    usage_state = "reported" if all_usage_reported else "partial" if known_counts else "usage_unavailable"
+    return BatchTokenUsageResponse(
+        usage_status=usage_state,
+        request_count=len(records),
+        failed_request_count=sum(record.request_status == "failed" for record in records),
+        missing_usage_requests=sum(record.usage_status != "reported" for record in records),
+        input_tokens=complete_sum("input_tokens"),
+        output_tokens=complete_sum("output_tokens"),
+        total_tokens=complete_sum("total_tokens"),
+        cached_tokens=complete_sum("cached_tokens"),
+        total_tokens_source="provider_reported" if complete_sum("total_tokens") is not None else None,
+        requests=[
+            ProviderRequestUsageResponse(
+                request_index=record.request_index,
+                provider_name=record.provider_name,
+                model_name=record.model_name,
+                response_id=record.response_id,
+                candidate_ids=[UUID(value) for value in (record.candidate_ids or [])],
+                request_status=record.request_status,
+                usage_status=record.usage_status,
+                input_tokens=record.input_tokens,
+                output_tokens=record.output_tokens,
+                total_tokens=record.total_tokens,
+                cached_tokens=record.cached_tokens,
+                retry_count=record.retry_count,
+                error_code=record.error_code,
+            )
+            for record in records
+        ],
+        candidate_usage=[
+            CandidateTokenUsageResponse(
+                candidate_id=UUID(candidate_id),
+                request_index=record.request_index,
+                usage_status=record.usage_status if len(record.candidate_ids or []) == 1 else "shared_request",
+                aggregation_scope="candidate_request" if len(record.candidate_ids or []) == 1 else "shared_provider_request",
+                input_tokens=record.input_tokens if len(record.candidate_ids or []) == 1 else None,
+                output_tokens=record.output_tokens if len(record.candidate_ids or []) == 1 else None,
+                total_tokens=record.total_tokens if len(record.candidate_ids or []) == 1 else None,
+                cached_tokens=record.cached_tokens if len(record.candidate_ids or []) == 1 else None,
+            )
+            for record in records
+            for candidate_id in (record.candidate_ids or [])
+        ],
     )
 
 

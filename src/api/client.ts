@@ -77,21 +77,53 @@ export type RunResults = {
   run: { id: string; status: string; error_message: string | null; execution_environment: Record<string, unknown> | null }
   verification: { status: string; max_abs_error: number | null; max_rel_error: number | null; mean_abs_error: number | null; execution_status: string | null; atol: number; cases: Array<Record<string, unknown>> } | null
   benchmark: {
-    baseline_median_seconds: number
-    candidate_median_seconds: number
-    baseline_sample_seconds: number[]
-    candidate_sample_seconds: number[]
+    baseline_median_seconds: number | null
+    candidate_median_seconds: number | null
+    baseline_sample_seconds: number[] | null
+    candidate_sample_seconds: number[] | null
+    baseline_min_seconds: number | null
+    candidate_min_seconds: number | null
     speedup: number | null
     runtime_improvement_percent: number | null
     memory_reduction_percent: number | null
     baseline_peak_rss_bytes: number | null
     candidate_peak_rss_bytes: number | null
-    baseline_peak_tracemalloc_bytes: number
-    candidate_peak_tracemalloc_bytes: number
+    baseline_peak_tracemalloc_bytes: number | null
+    candidate_peak_tracemalloc_bytes: number | null
     measurement_verified?: boolean | null
     measurement_method?: string | null
     measurement_status?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
     measurement_trust_state?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
+    baseline_metadata: {
+      schema_version: number
+      source_id: string | null
+      source_sha256: string | null
+      selection_reason: string
+      validity_status: 'valid' | 'missing' | 'hash_mismatch'
+      source_created_at: string | null
+      source_age_seconds: number | null
+      expiry_status: 'no_expiry_policy_defined'
+      warmup_calls_excluded: number | null
+      sample_count: number
+      workload_fingerprint: string
+      environment_fingerprint: string
+      previous_run_comparability: 'comparable' | 'not_comparable' | 'no_previous_run' | 'unknown'
+      previous_run_id: string | null
+    } | null
+    reliability: {
+      status: 'stable' | 'noisy' | 'insufficient_data'
+      sample_counts: { baseline: number; candidate: number }
+      minimum_samples_required: number
+      baseline_coefficient_of_variation: number | null
+      candidate_coefficient_of_variation: number | null
+      coefficient_of_variation_threshold: number
+      high_load_per_cpu_threshold: number
+      host_load_per_effective_cpu: number | null
+      host_available_memory_ratio: number | null
+      observed_signals: string[]
+      comparison_status: string
+      raw_samples_retained: true
+    } | null
   } | null
 }
 export type ScalingSweepPoint = {
@@ -204,6 +236,45 @@ export type CandidateBatch = {
   finished_at: string | null
   created_at: string
   candidates: CandidateSummary[]
+  token_usage: BatchTokenUsage
+}
+export type ProviderRequestUsage = {
+  request_index: number
+  provider_name: string
+  model_name: string
+  response_id: string | null
+  candidate_ids: string[]
+  request_status: 'succeeded' | 'failed'
+  usage_status: 'reported' | 'partial' | 'usage_unavailable'
+  input_tokens: number | null
+  output_tokens: number | null
+  total_tokens: number | null
+  cached_tokens: number | null
+  retry_count: number | null
+  error_code: string | null
+}
+export type CandidateTokenUsage = {
+  candidate_id: string
+  request_index: number
+  usage_status: 'reported' | 'partial' | 'usage_unavailable' | 'shared_request'
+  aggregation_scope: 'candidate_request' | 'shared_provider_request'
+  input_tokens: number | null
+  output_tokens: number | null
+  total_tokens: number | null
+  cached_tokens: number | null
+}
+export type BatchTokenUsage = {
+  usage_status: 'pending' | 'reported' | 'partial' | 'usage_unavailable'
+  request_count: number
+  failed_request_count: number
+  missing_usage_requests: number
+  input_tokens: number | null
+  output_tokens: number | null
+  total_tokens: number | null
+  cached_tokens: number | null
+  total_tokens_source: 'provider_reported' | null
+  requests: ProviderRequestUsage[]
+  candidate_usage: CandidateTokenUsage[]
 }
 export type CandidateBatchRequest = {
   source_code: string

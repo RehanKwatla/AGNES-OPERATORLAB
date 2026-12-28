@@ -25,5 +25,7 @@ class BenchmarkResult(Base):
     candidate_min_seconds: Mapped[float] = mapped_column(Float)
     baseline_peak_tracemalloc_bytes: Mapped[int] = mapped_column(Integer)
     candidate_peak_tracemalloc_bytes: Mapped[int] = mapped_column(Integer)
+    baseline_metadata: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    reliability: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     speedup: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
