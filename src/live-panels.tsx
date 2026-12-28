@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Play, Plus, ShieldCheck } from 'lucide-react'
+import { api, type RunResults } from './api/client'
 import type { useLab } from './hooks/useLab'
 
 type Lab = ReturnType<typeof useLab>
@@ -14,10 +15,57 @@ function formatSeconds(value: number | null | undefined) {
   return value == null ? '—' : `${(value * 1000).toFixed(3)} ms`
 }
 
+function useDisplayedRun(lab: Lab) {
+  const latestId = lab.history.find(item => item.run_id)?.run_id ?? null
+  const [stored, setStored] = useState<RunResults | null>(null)
+  const [storedId, setStoredId] = useState<string | null>(null)
+  useEffect(() => {
+    if (lab.run || !lab.token || !latestId) return
+    let alive = true
+    api.runResults(lab.token, latestId).then(result => {
+      if (!alive) return
+      setStored(result)
+      setStoredId(latestId)
+    }).catch(() => {
+      if (alive) setStored(null)
+    })
+    return () => { alive = false }
+  }, [lab.run, lab.token, latestId])
+  if (lab.run) return { results: lab.run, source: 'session' as const }
+  if (stored && storedId === latestId) return { results: stored, source: 'history' as const }
+  return { results: null, source: 'none' as const }
+}
+
+function AxisChart({ caption, unit, series }: { caption: string; unit: string; series: { label: string; value: number; tone?: 'blue' | 'gray' }[] }) {
+  if (series.length === 0) return null
+  const width = 640
+  const height = 210
+  const pad = { l: 52, r: 10, t: 16, b: 36 }
+  const max = Math.max(...series.map(item => item.value), 0)
+  const yMax = max === 0 ? 1 : max
+  const plotW = width - pad.l - pad.r
+  const plotH = height - pad.t - pad.b
+  const y = (value: number) => pad.t + (1 - value / yMax) * plotH
+  const gap = plotW / series.length
+  const barW = Math.min(36, gap * 0.55)
+  const ticks = [yMax, yMax / 2, 0]
+  const format = (value: number) => (value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2))
+  return <figure className="axis-chart"><figcaption>{caption}</figcaption><svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={caption}>
+    {ticks.map(tick => <g key={tick}><line x1={pad.l} x2={width - pad.r} y1={y(tick)} y2={y(tick)} stroke="#e5e5e5"/><text x={pad.l - 8} y={y(tick) + 4} textAnchor="end" fill="#888" fontSize="11">{format(tick)}</text></g>)}
+    {series.map((item, index) => {
+      const x = pad.l + gap * index + (gap - barW) / 2
+      const top = y(item.value)
+      const base = y(0)
+      return <g key={`${item.label}-${index}`}><rect x={x} y={top} width={barW} height={Math.max(base - top, 0)} fill={item.tone === 'gray' ? '#c5c7ce' : '#0b21e2'}/><text x={x + barW / 2} y={height - 12} textAnchor="middle" fill="#666" fontSize="11">{item.label}</text></g>
+    })}
+  </svg><p>{unit}</p></figure>
+}
+
 export function LiveDashboard({ lab, go }: { lab: Lab; go: Go }) {
   const verified = lab.history.filter(item => item.verification_status === 'pass').length
   const failed = lab.history.filter(item => item.verification_status === 'fail').length
   const samples = lab.run?.benchmark?.candidate_sample_seconds ?? []
+  const speedups = lab.history.filter(item => item.verification_status === 'pass' && item.speedup != null).slice(0, 8).reverse()
   return <>
     <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-pixel"/>WORKSPACE</div><h1>Workspace</h1><p>Counts and samples come from the API. A failed verification is not shown as a speedup.</p></div></div>
     {lab.error && <p role="alert">{lab.error}</p>}
@@ -27,8 +75,11 @@ export function LiveDashboard({ lab, go }: { lab: Lab; go: Go }) {
       <div className="metric metric-blue"><div className="metric-top"><span>Verified runs</span></div><div className="metric-value">{verified}</div></div>
       <div className="metric"><div className="metric-top"><span>Failed checks</span></div><div className="metric-value">{failed}</div></div>
     </div>
-    {samples.length === 0 ? <section className="panel"><h2>No measured samples yet</h2><p>Run a sparse matrix experiment to record candidate timings.</p></section> : <section className="panel"><h2>Latest candidate samples</h2><p>{samples.map(value => `${(value * 1000).toFixed(3)} ms`).join(' · ')}</p></section>}
-    <section className="panel"><h2>Recent activity</h2>{lab.activity.length === 0 ? <p>No activity yet.</p> : lab.activity.map(item => <div className="activity-item" key={item.id}><div><b>{item.title}</b><span>{item.detail}</span></div><time>{new Date(item.created_at).toLocaleString()}</time></div>)}</section>
+    <section className="panel">
+      {speedups.length === 0 ? <><h2>No measured samples yet</h2><p>Run a sparse matrix experiment to record candidate timings.</p></> : <AxisChart caption="VERIFIED SPEEDUP" unit="Axis runs from 0 to the largest verified speedup in this set. Failed checks are omitted." series={speedups.map(item => ({ label: item.name.slice(0, 10), value: item.speedup ?? 0 }))}/>}
+      {samples.length > 0 && <p>Latest candidate samples: {samples.map(value => `${(value * 1000).toFixed(3)} ms`).join(' · ')}</p>}
+    </section>
+    <section className="panel"><h2>Recent activity</h2>{lab.activity.length === 0 ? <p>No activity yet.</p> : lab.activity.map(item => <div className="activity-item" key={item.id}><div className="activity-copy"><b>{item.title}</b><span>{item.detail}</span></div><time>{new Date(item.created_at).toLocaleString()}</time></div>)}</section>
     <button className="button button-primary" onClick={() => go('Operator Workspace')}><Plus size={15}/> New experiment</button>
   </>
 }
@@ -52,7 +103,18 @@ export function LiveProjects({ lab }: { lab: Lab }) {
 
 export function LiveWorkspace({ lab, go }: { lab: Lab; go: Go }) {
   const [projectId, setProjectId] = useState(lab.projects[0]?.id ?? '')
-  const [operatorId, setOperatorId] = useState(lab.operators.find(item => item.executable)?.id ?? '')
+  const [operatorId, setOperatorId] = useState(lab.operators.find(item => item.code === 'sparse-gemm')?.id ?? lab.operators.find(item => item.executable)?.id ?? '')
+  useEffect(() => {
+    if (lab.projects.length === 0) return
+    if (lab.projects.some(item => item.id === projectId)) return
+    setProjectId(lab.projects[0].id)
+  }, [lab.projects, projectId])
+  useEffect(() => {
+    if (lab.operators.length === 0) return
+    if (lab.operators.some(item => item.id === operatorId)) return
+    const sparse = lab.operators.find(item => item.code === 'sparse-gemm') ?? lab.operators.find(item => item.executable) ?? lab.operators[0]
+    setOperatorId(sparse.id)
+  }, [lab.operators, operatorId])
   const [name, setName] = useState('Sparse multiply')
   const [rows, setRows] = useState(8)
   const [cols, setCols] = useState(8)
@@ -74,14 +136,13 @@ export function LiveWorkspace({ lab, go }: { lab: Lab; go: Go }) {
       <p>{selected?.summary}</p>
       <label className="field-label">Name</label>
       <input className="text-field" value={name} onChange={event => setName(event.target.value)}/>
-      <label className="field-label">Rows, columns, inner, density, seed, atol</label>
-      <div className="toolbar">
-        <input className="text-field" type="number" aria-label="Rows" value={rows} onChange={event => setRows(Number(event.target.value))}/>
-        <input className="text-field" type="number" aria-label="Columns" value={cols} onChange={event => setCols(Number(event.target.value))}/>
-        <input className="text-field" type="number" aria-label="Inner" value={inner} onChange={event => setInner(Number(event.target.value))}/>
-        <input className="text-field" type="number" aria-label="Density" step="0.05" value={density} onChange={event => setDensity(Number(event.target.value))}/>
-        <input className="text-field" type="number" aria-label="Seed" value={seed} onChange={event => setSeed(Number(event.target.value))}/>
-        <input className="text-field" type="number" aria-label="Absolute tolerance" step="0.000001" value={atol} onChange={event => setAtol(Number(event.target.value))}/>
+      <div className="shape-fields">
+        <div><label className="field-label" htmlFor="shape-rows">Rows</label><input id="shape-rows" className="text-field" type="number" value={rows} onChange={event => setRows(Number(event.target.value))}/></div>
+        <div><label className="field-label" htmlFor="shape-cols">Columns</label><input id="shape-cols" className="text-field" type="number" value={cols} onChange={event => setCols(Number(event.target.value))}/></div>
+        <div><label className="field-label" htmlFor="shape-inner">Inner</label><input id="shape-inner" className="text-field" type="number" value={inner} onChange={event => setInner(Number(event.target.value))}/></div>
+        <div><label className="field-label" htmlFor="shape-density">Density</label><input id="shape-density" className="text-field" type="number" step="0.05" value={density} onChange={event => setDensity(Number(event.target.value))}/></div>
+        <div><label className="field-label" htmlFor="shape-seed">Seed</label><input id="shape-seed" className="text-field" type="number" value={seed} onChange={event => setSeed(Number(event.target.value))}/></div>
+        <div><label className="field-label" htmlFor="shape-atol">Tolerance</label><input id="shape-atol" className="text-field" type="number" step="0.000001" value={atol} onChange={event => setAtol(Number(event.target.value))}/></div>
       </div>
       <button className="button button-primary" disabled={lab.busy || !projectId || !operatorId} onClick={() => lab.createExperiment({ project_id: projectId, operator_id: operatorId, name, rows, cols, inner_dim: inner, density, seed, atol })}>Save experiment</button>
     </section>
@@ -106,46 +167,58 @@ export function LiveAnalysis({ lab }: { lab: Lab }) {
 
 export function LiveOptimization({ lab }: { lab: Lab }) {
   const baseline = lab.experiment?.sources.find(source => source.role === 'baseline')?.content ?? ''
-  return <>
+  return <div className="review-page">
     <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-pixel"/>REVIEW</div><h1>Optimization review</h1><p>The original baseline stays stored. Approving a suggestion does not mark it correct.</p></div></div>
     <div className="code-compare">
       <section className="code-pane"><div className="code-pane-head"><span>Baseline</span></div><pre>{baseline || 'No baseline loaded.'}</pre></section>
       <section className="code-pane"><div className="code-pane-head"><span>Suggestion</span></div><pre>{lab.suggestion?.content || 'No Agnes suggestion stored.'}</pre></section>
     </div>
-    <button className="button button-secondary" disabled={!lab.suggestion || lab.busy} onClick={() => lab.review('rejected')}>Reject</button>
-    <button className="button button-primary" disabled={!lab.suggestion || lab.busy} onClick={() => lab.review('approved')}>Approve for a run</button>
-  </>
+    <div className="review-actions">
+      <button className="button button-secondary" disabled={!lab.suggestion || lab.busy} onClick={() => lab.review('rejected')}>Reject</button>
+      <button className="button button-primary" disabled={!lab.suggestion || lab.busy} onClick={() => lab.review('approved')}>Approve for a run</button>
+    </div>
+  </div>
 }
 
 export function LiveExecution({ lab }: { lab: Lab }) {
-  const status = lab.run?.run.status
+  const displayed = useDisplayedRun(lab)
+  const status = displayed.results?.run.status
   return <>
     <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-pixel"/>RUN</div><h1>Run monitor</h1><p>{lab.busy ? 'Waiting for the worker.' : 'The status below is the stored run, not a timer.'}</p></div><button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => lab.startRun()}><Play size={15}/> Run</button></div>
     <section className="panel">
+      <p className="run-source">{displayed.source === 'history' ? 'Latest stored run' : displayed.source === 'session' ? 'This session' : 'No run loaded'}</p>
       <p>Run status: {status ?? (lab.busy ? 'running' : 'not started')}</p>
-      <p>Verification: {lab.run?.verification?.status ?? 'not run'}</p>
-      {lab.run?.run.error_message && <p role="alert">{lab.run.run.error_message}</p>}
+      <p>Verification: {displayed.results?.verification?.status ?? 'not run'}</p>
+      {displayed.results?.run.error_message && <p role="alert">{displayed.results.run.error_message}</p>}
     </section>
   </>
 }
 
 export function LiveVerification({ lab }: { lab: Lab }) {
-  const verification = lab.run?.verification
+  const displayed = useDisplayedRun(lab)
+  const verification = displayed.results?.verification
   const passed = verification?.status === 'pass'
   return <>
     <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-pixel"/>VERIFICATION</div><h1>Verification center</h1><p>Pass requires the numerical comparison. A finished process is not enough.</p></div></div>
+    {displayed.source === 'history' && <p className="run-source">Showing the latest stored run.</p>}
     {!verification && <section className="panel"><p>No verification result for the current run.</p></section>}
-    {verification && <section className="panel"><div className="verify-seal"><ShieldCheck size={27}/><span>{passed ? 'PASSED' : verification.status.toUpperCase()}</span></div><p>Execution {verification.execution_status ?? lab.run?.run.status}. Maximum absolute error {verification.max_abs_error ?? '—'}. Maximum relative error {verification.max_rel_error ?? '—'}. Mean absolute error {verification.mean_abs_error ?? '—'}.</p><p>Tolerance {verification.atol}.</p>{verification.cases.map((item, index) => <div key={index}><b>{String(item.name ?? `Case ${index + 1}`)}</b> · {String(item.verification_status ?? '')} · abs {String(item.max_absolute_error ?? '—')}</div>)}</section>}
+    {verification && <section className="panel"><div className="verify-seal"><ShieldCheck size={27}/><span>{passed ? 'PASSED' : verification.status.toUpperCase()}</span></div><p>Execution {verification.execution_status ?? displayed.results?.run.status}. Maximum absolute error {verification.max_abs_error ?? '—'}. Maximum relative error {verification.max_rel_error ?? '—'}. Mean absolute error {verification.mean_abs_error ?? '—'}.</p><p>Tolerance {verification.atol}.</p>{verification.cases.map((item, index) => <div key={index}><b>{String(item.name ?? `Case ${index + 1}`)}</b> · {String(item.verification_status ?? '')} · abs {String(item.max_absolute_error ?? '—')}</div>)}</section>}
   </>
 }
 
 export function LiveBenchmark({ lab }: { lab: Lab }) {
-  const benchmark = lab.run?.benchmark
-  const verified = lab.run?.verification?.status === 'pass'
+  const displayed = useDisplayedRun(lab)
+  const benchmark = displayed.results?.benchmark
+  const verified = displayed.results?.verification?.status === 'pass'
   return <>
     <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-pixel"/>BENCHMARK</div><h1>Performance benchmarks</h1><p>Speedup is shown only when verification passed. Samples are the recorded medians, on CPU.</p></div></div>
+    {displayed.source === 'history' && <p className="run-source">Showing the latest stored run.</p>}
     {!benchmark && <section className="panel"><p>No benchmark samples for the current run.</p></section>}
     {benchmark && <section className="panel">
+      <AxisChart caption="MEDIAN RUNTIME" unit="Milliseconds. Both bars share one axis, from 0 to the slower median." series={[
+        { label: 'Baseline', value: benchmark.baseline_median_seconds * 1000, tone: 'gray' },
+        { label: 'Candidate', value: benchmark.candidate_median_seconds * 1000 },
+      ]}/>
       <p>Baseline median {formatSeconds(benchmark.baseline_median_seconds)}</p>
       <p>Candidate median {formatSeconds(benchmark.candidate_median_seconds)}</p>
       <p>Speedup {verified ? formatSpeed(benchmark.speedup) : 'withheld — verification did not pass'}</p>
