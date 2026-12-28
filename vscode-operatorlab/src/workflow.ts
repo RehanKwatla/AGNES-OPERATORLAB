@@ -158,6 +158,28 @@ export function validateWorkload(config: WorkloadConfig, operators: OperatorItem
   return errors
 }
 
+export function invalidateOnWorkloadEdit(state: WorkbenchState, nextWorkload: WorkloadConfig): WorkbenchState {
+  const changed =
+    nextWorkload.operatorCode !== state.workload.operatorCode ||
+    nextWorkload.rows !== state.workload.rows ||
+    nextWorkload.cols !== state.workload.cols ||
+    nextWorkload.inner_dim !== state.workload.inner_dim ||
+    nextWorkload.density !== state.workload.density ||
+    nextWorkload.seed !== state.workload.seed ||
+    nextWorkload.atol !== state.workload.atol
+  if (!changed) {
+    return { ...state, workload: nextWorkload }
+  }
+  return {
+    ...state,
+    workload: nextWorkload,
+    runResults: null,
+    verifiedCandidateSha256: null,
+    verifiedExperimentId: null,
+    executionLifecycle: state.approvalState === 'approved' ? 'idle' : 'awaiting_approval',
+  }
+}
+
 export function invalidateOnCandidateEdit(state: WorkbenchState, newCandidateCode: string): WorkbenchState {
   if (newCandidateCode === state.candidateCode) {
     return state
@@ -242,6 +264,17 @@ export function canApplyVerifiedOptimization(
   }
   if (!state.experiment || state.verifiedExperimentId !== state.experiment.id) {
     return { ok: false, reason: 'Verification record does not match the active experiment.' }
+  }
+  if (
+    state.workload.operatorCode !== state.experiment.operator_code ||
+    state.workload.rows !== state.experiment.rows ||
+    state.workload.cols !== state.experiment.cols ||
+    state.workload.inner_dim !== state.experiment.inner_dim ||
+    state.workload.density !== state.experiment.density ||
+    state.workload.seed !== state.experiment.seed ||
+    state.workload.atol !== state.experiment.atol
+  ) {
+    return { ok: false, reason: 'Workload configuration changed after verification. Update and re-verify first.' }
   }
   if (!state.candidateCode.trim() || sha256Hex(state.candidateCode) !== state.verifiedCandidateSha256) {
     return { ok: false, reason: 'Candidate code does not match the verified candidate hash. Re-verify first.' }

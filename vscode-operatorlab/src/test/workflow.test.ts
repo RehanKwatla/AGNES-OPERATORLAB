@@ -5,6 +5,7 @@ import {
   classifyBenchmarkOutcome,
   createInitialWorkbenchState,
   invalidateOnCandidateEdit,
+  invalidateOnWorkloadEdit,
   mapExecutionLifecycle,
   sha256Hex,
   validateWorkload,
@@ -125,7 +126,16 @@ describe('Phase 4-9 Workbench Workflow & Invariants', () => {
         originalCode: 'def sparse_gemm(A, B): pass',
         isFullDocument: true,
       },
-      experiment: { id: 'exp-1' } as never,
+      experiment: {
+        id: 'exp-1',
+        operator_code: 'sparse-gemm',
+        rows: 64,
+        cols: 64,
+        inner_dim: 64,
+        density: 0.25,
+        seed: 1,
+        atol: 1e-6,
+      } as never,
       candidateCode: cand,
       approvalState: 'approved' as const,
       verifiedCandidateSha256: sha256Hex(cand),
@@ -136,5 +146,25 @@ describe('Phase 4-9 Workbench Workflow & Invariants', () => {
     assert.equal(canApplyVerifiedOptimization(state, 'file:///kernel.py', 3).ok, true)
     const stale = canApplyVerifiedOptimization(state, 'file:///kernel.py', 4)
     assert.equal(stale.ok, false)
+
+    // Workload modified after verification
+    const fullState = {
+      ...state,
+      experiment: {
+        id: 'exp-1',
+        operator_code: 'sparse-gemm',
+        rows: 64,
+        cols: 64,
+        inner_dim: 64,
+        density: 0.25,
+        seed: 1,
+        atol: 1e-6,
+      } as never,
+    }
+    assert.equal(canApplyVerifiedOptimization(fullState, 'file:///kernel.py', 3).ok, true)
+    const modWl = invalidateOnWorkloadEdit(fullState, { ...fullState.workload, rows: 128 })
+    assert.equal(modWl.runResults, null)
+    assert.equal(modWl.verifiedCandidateSha256, null)
+    assert.equal(canApplyVerifiedOptimization(modWl, 'file:///kernel.py', 3).ok, false)
   })
 })

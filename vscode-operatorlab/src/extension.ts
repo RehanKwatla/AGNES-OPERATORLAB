@@ -18,6 +18,7 @@ import {
   classifyBenchmarkOutcome,
   createInitialWorkbenchState,
   invalidateOnCandidateEdit,
+  invalidateOnWorkloadEdit,
   mapExecutionLifecycle,
   sha256Hex,
   validateWorkload,
@@ -388,7 +389,7 @@ export function activate(context: vscode.ExtensionContext) {
     const action = String(msg.action ?? '')
     try {
       if (action === 'updateWorkload' && msg.workload) {
-        syncSidebar({ workload: msg.workload as WorkbenchState['workload'] })
+        syncSidebar(invalidateOnWorkloadEdit(wb, msg.workload as WorkbenchState['workload']))
       } else if (action === 'candidateEdited') {
         syncSidebar(invalidateOnCandidateEdit(wb, String(msg.code ?? '')))
       } else if (action === 'checkConnection') {
