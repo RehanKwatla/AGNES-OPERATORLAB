@@ -1,5 +1,6 @@
 import { NucleusBatchPanel } from './components/NucleusBatchPanel'
 import { currentSuggestion, latestBaseline } from './source-selection'
+import { describeTrustState, deriveMeasurementTrustState, gateVerifiedSpeedup } from './measurement-trust'
 import { classifyOperator, defaultSourceForOperator, isGenerationEnabled, validateSourceFile } from './operator-catalog'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -1022,7 +1023,16 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
   const activeLeft = leftRunId || runChoices[0]?.run_id || ''
   const activeRight = rightRunId || runChoices[1]?.run_id || runChoices[0]?.run_id || ''
   const benchmark = lab.run?.benchmark
-  const verified = lab.run?.verification?.status === 'pass'
+  const trustState = deriveMeasurementTrustState({
+    runStatus: lab.run?.run.status,
+    verificationStatus: lab.run?.verification?.status,
+    measurementVerified: benchmark?.measurement_verified,
+    measurementTrustState: benchmark?.measurement_trust_state,
+    measurementMethod: benchmark?.measurement_method,
+    cases: lab.run?.verification?.cases,
+  })
+  const trustedSpeedup = gateVerifiedSpeedup(benchmark?.speedup, trustState)
+  const verified = trustState === 'MEASUREMENT_VERIFIED'
 
   const baseVal = tab === 'Runtime' ? (benchmark?.baseline_median_seconds ?? 0) : (benchmark?.baseline_peak_tracemalloc_bytes ?? 0)
   const candVal = tab === 'Runtime' ? (benchmark?.candidate_median_seconds ?? 0) : (benchmark?.candidate_peak_tracemalloc_bytes ?? 0)
@@ -1056,9 +1066,9 @@ export function LiveBenchmark({ lab, go }: { lab: Lab; go: Go }) {
           <i>CANDIDATE RESULT</i>
         </div>
         <div className="bench-speed">
-          <span>SPEEDUP</span>
-          <b>{verified ? formatSpeed(benchmark.speedup) : '—'}</b>
-          <small>{verified ? (benchmark.runtime_improvement_percent != null ? `${benchmark.runtime_improvement_percent.toFixed(2)}% faster` : 'Verified pass') : 'Withheld (verification failed)'}</small>
+          <span>SPEEDUP · {trustState}</span>
+          <b>{verified ? formatSpeed(trustedSpeedup) : '—'}</b>
+          <small>{verified ? (benchmark.runtime_improvement_percent != null ? `${benchmark.runtime_improvement_percent.toFixed(2)}% faster` : describeTrustState(trustState)) : describeTrustState(trustState)}</small>
         </div>
       </div>
 

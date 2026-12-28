@@ -75,7 +75,22 @@ export type UsageSummary = { window: string; total_runs: number; succeeded_runs:
 export type RunResults = {
   run: { id: string; status: string; error_message: string | null; execution_environment: Record<string, unknown> | null }
   verification: { status: string; max_abs_error: number | null; max_rel_error: number | null; mean_abs_error: number | null; execution_status: string | null; atol: number; cases: Array<Record<string, unknown>> } | null
-  benchmark: { baseline_median_seconds: number; candidate_median_seconds: number; baseline_sample_seconds: number[]; candidate_sample_seconds: number[]; speedup: number | null; runtime_improvement_percent: number | null; memory_reduction_percent: number | null; baseline_peak_rss_bytes: number | null; candidate_peak_rss_bytes: number | null; baseline_peak_tracemalloc_bytes: number; candidate_peak_tracemalloc_bytes: number } | null
+  benchmark: {
+    baseline_median_seconds: number
+    candidate_median_seconds: number
+    baseline_sample_seconds: number[]
+    candidate_sample_seconds: number[]
+    speedup: number | null
+    runtime_improvement_percent: number | null
+    memory_reduction_percent: number | null
+    baseline_peak_rss_bytes: number | null
+    candidate_peak_rss_bytes: number | null
+    baseline_peak_tracemalloc_bytes: number
+    candidate_peak_tracemalloc_bytes: number
+    measurement_verified?: boolean | null
+    measurement_method?: string | null
+    measurement_trust_state?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
+  } | null
 }
 export type ScalingSweepPoint = {
   size: number
@@ -129,6 +144,9 @@ export type CandidateEvaluation = {
   runtime_improvement_percent: number | null
   rank: number | null
   execution_environment: Record<string, unknown> | null
+  measurement_verified?: boolean | null
+  measurement_method?: string | null
+  measurement_trust_state?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
 }
 export type CandidateSummary = {
   candidate_id: string

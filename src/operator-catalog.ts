@@ -287,8 +287,28 @@ export function defaultSourceForOperator(code: string | undefined): string {
     case 'radix-4-fft':
       return 'import numpy as np\n\ndef radix4_fft(values, _unused=None):\n    return np.fft.fft(values)\n'
     case 'sparse-gemm':
-    default:
       return 'def sparse_gemm(A, B):\n    return A @ B\n'
+    default:
+      return ''
+  }
+}
+
+export function resolveDemoBaselineSource(
+  operatorCode: string | undefined,
+  submitted?: unknown,
+): { filename: string; content: string; origin: 'upload' | 'editor' | 'builtin' } {
+  if (submitted && typeof submitted === 'object') {
+    const candidate = submitted as { filename?: unknown; content?: unknown; origin?: unknown }
+    if (typeof candidate.content === 'string' && candidate.content.trim()) {
+      const origin = candidate.origin === 'upload' || candidate.origin === 'editor' ? candidate.origin : 'editor'
+      const filename = typeof candidate.filename === 'string' && candidate.filename.trim() ? candidate.filename : 'baseline.py'
+      return { filename, content: candidate.content, origin }
+    }
+  }
+  return {
+    filename: 'baseline.py',
+    content: defaultSourceForOperator(operatorCode),
+    origin: 'builtin',
   }
 }
 

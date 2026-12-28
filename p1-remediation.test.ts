@@ -8,6 +8,7 @@ import {
   emptyReviewState,
   isGenerationEnabled,
   mapBackendReviewStatus,
+  resolveDemoBaselineSource,
   validateSourceFile,
 } from './src/operator-catalog.ts'
 
@@ -143,5 +144,57 @@ describe('G-08 baseline upload validation', () => {
     assert.equal(validateSourceFile({ name: 'kernel.py' }, '   \n\t ').ok, false)
     assert.equal(validateSourceFile({ name: 'kernel.py' }, 'abc\0def').ok, false)
     assert.equal(validateSourceFile({ name: 'kernel.py' }, 'x'.repeat(200_001)).ok, false)
+  })
+})
+
+describe('G-08 demo baseline seed resolution (P1.1 Task A)', () => {
+  it('seeds radix-4-fft with its own FFT baseline and never sparse_gemm', () => {
+    const seed = resolveDemoBaselineSource('radix-4-fft')
+    assert.equal(seed.filename, 'baseline.py')
+    assert.equal(seed.origin, 'builtin')
+    assert.match(seed.content, /def radix4_fft\(values, _unused=None\):/)
+    assert.doesNotMatch(seed.content, /sparse_gemm/)
+  })
+
+  it('seeds every executable operator with its own matching baseline signature', () => {
+    const expected: Record<string, string> = {
+      'sparse-gemm': 'def sparse_gemm(A, B):',
+      'blocked-gemm': 'def dense_gemm(A, B):',
+      'dot-product': 'def dot_product(a, b):',
+      'layer-normalization': 'def layer_norm(x, eps):',
+      'tree-reduction': 'def tree_reduction(values, _unused=None):',
+      'prefix-scan': 'def prefix_scan(values, _unused=None):',
+      'fir-convolution': 'def fir_convolution(signal, kernel):',
+      'finite-difference': 'def finite_difference(values, _unused=None):',
+      'radix-4-fft': 'def radix4_fft(values, _unused=None):',
+    }
+    for (const [code, signature] of Object.entries(expected)) {
+      const seed = resolveDemoBaselineSource(code)
+      assert.ok(seed.content.includes(signature), `${code} missing ${signature}`)
+      if (code !== 'sparse-gemm') {
+        assert.doesNotMatch(seed.content, /sparse_gemm/, `${code} leaked sparse_gemm`)
+      }
+    }
+  })
+
+  it('does not fall back to sparse_gemm for catalog-only or unknown operators', () => {
+    for (const code of ['batched-gemm', 'tiled-attention', 'unknown-op', undefined]) {
+      const seed = resolveDemoBaselineSource(code)
+      assert.equal(seed.content, '')
+      assert.doesNotMatch(seed.content, /sparse_gemm/)
+    }
+  })
+
+  it('preserves submitted uploaded or pasted baseline source during demo creation', () => {
+    const uploaded = resolveDemoBaselineSource('radix-4-fft', {
+      filename: 'custom_fft.py',
+      content: 'def radix4_fft(values, _unused=None):\n    return values\n',
+      origin: 'upload',
+    })
+    assert.deepEqual(uploaded, {
+      filename: 'custom_fft.py',
+      content: 'def radix4_fft(values, _unused=None):\n    return values\n',
+      origin: 'upload',
+    })
   })
 })

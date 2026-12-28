@@ -8,6 +8,7 @@ import {
   emptyReviewState,
   isGenerationEnabled,
   mapBackendReviewStatus,
+  resolveDemoBaselineSource,
 } from '../operator-catalog'
 
 const TOKEN_KEY = 'operatorlab-token'
@@ -472,12 +473,13 @@ export function useLab(notify: (message: string) => void) {
       if (!token) return
       if (token === DEMO_TOKEN) {
         const op = operators.find(item => item.id === body.operator_id)
+        const baselineSeed = resolveDemoBaselineSource(op?.code, body.source)
         const created: Experiment = {
           id: `demo-exp-${Date.now()}`,
           project_id: String(body.project_id ?? 'demo-proj-1'),
           operator_id: String(body.operator_id ?? 'op-sparse-gemm'),
           operator_name: op?.name ?? 'Sparse GEMM',
-          name: String(body.name ?? 'Sparse multiply'),
+          name: String(body.name ?? op?.name ?? 'Experiment'),
           status: 'draft',
           rows: Number(body.rows ?? 8),
           cols: Number(body.cols ?? 8),
@@ -485,7 +487,7 @@ export function useLab(notify: (message: string) => void) {
           density: Number(body.density ?? 0.25),
           seed: Number(body.seed ?? 11),
           atol: Number(body.atol ?? 1e-6),
-          sources: [{ id: `src-${Date.now()}`, role: 'baseline', filename: 'baseline.py', content: DEMO_BASELINE, origin: 'builtin', model_name: null, model_metadata: null }],
+          sources: [{ id: `src-${Date.now()}`, role: 'baseline', filename: baselineSeed.filename, content: baselineSeed.content, origin: baselineSeed.origin, model_name: null, model_metadata: null }],
         }
         setExperiment(created)
         setAnalysis(null)
