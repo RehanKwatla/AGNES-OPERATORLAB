@@ -6,7 +6,7 @@
 - Shared development worktree: branch `feature/nucleus-sampling-expansion`, HEAD `4821878a84d25c7c95e26a65973b0592154e4bbf`.
 - Development worktree has modified `src/api/client.ts`, `src/hooks/useLab.ts`, `src/live-panels.tsx`, and untracked `src/nucleus.ts`, `src/components/NucleusBatchPanel.tsx`, `nucleus.test.ts`, `integration/`, `agent-communication/`, and agent work products. Those files were not edited during this mission.
 - Production base: fetched `origin/main` at `c3eb82b8433ddf392bb66739baab76d3a9d72f58`.
-- Release branch `release/g01-production-sync` is in isolated worktree `%TEMP%\agnes-g01-release`, HEAD `e37dbe3f14b3d4a507cee60a1903434cac1525ae`, clean working tree.
+- Release branch `release/g01-production-sync` is in isolated worktree `%TEMP%\agnes-g01-release`, HEAD `9b262124b1c6818bb4da3bfcc15db38b858cced9`, clean working tree.
 - HEAD parent: `73aac9eadb9729dace01ab19935ce3d291f9537d`.
 
 ## Ancestry
@@ -20,10 +20,10 @@ The release branch and feature branch diverge from main. Neither is an ancestor 
 ## Authoritative release manifest
 
 - Branch: `release/g01-production-sync`
-- Exact HEAD: `e37dbe3f14b3d4a507cee60a1903434cac1525ae`
-- Parent: `73aac9eadb9729dace01ab19935ce3d291f9537d`
+- Exact HEAD: `9b262124b1c6818bb4da3bfcc15db38b858cced9`
+- Parent: `e37dbe3f14b3d4a507cee60a1903434cac1525ae`
 - Release base: `c3eb82b8433ddf392bb66739baab76d3a9d72f58`
-- Relevant code changes: `1027dd6` (scoped G-01), `73aac9e` (G-04 fail-closed runtime verification). Documentation revisions are `26dedd8` and `e37dbe3`.
+- Relevant code changes: `1027dd6` (scoped G-01), `73aac9e` (G-04 fail-closed runtime verification). Documentation commits are `26dedd8`, `e37dbe3` and `9b26212`.
 - Scope: website review feedback, Nucleus backend functionality, candidate execution sandbox and Render blueprint.
 - Preserved: production `vercel.json`, main project/workspace functionality and API compatibility surface.
 - Excluded: W-01 frontend code in the shared feature workspace, VS Code extension files, any speculative cloud sandbox adapter.
