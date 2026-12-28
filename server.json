@@ -1,0 +1,25 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.RehanKwatla/agnes-operatorlab",
+  "title": "AGNES OperatorLab",
+  "description": "Correctness-first numerical kernel analysis, Agnes AI multi-candidate optimization, verification, and benchmarking over MCP.",
+  "version": "1.0.0",
+  "repository": {
+    "url": "https://github.com/RehanKwatla/AGNES-OPERATORLAB",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://agnes-operatorlab-api.onrender.com/mcp/",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Bearer JWT obtained from POST /api/v1/auth/login",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

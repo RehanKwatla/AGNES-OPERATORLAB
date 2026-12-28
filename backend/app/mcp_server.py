@@ -730,6 +730,176 @@ def api_get_batch_intelligence(batch_id: str, token: str = "") -> CallToolResult
 
 
 @mcp.tool(
+    title="Get operator requirements and details",
+    description="Return requirements, executable status, entry point, oracle, and baseline metadata for a catalog operator.",
+)
+def get_operator_details(operator_code: str) -> CallToolResult:
+    matched = next((dict(op) for op in OPERATORS if str(op.get("code")) == operator_code), None)
+    if matched is None:
+        return _tool_result({"error": f"Unknown operator '{operator_code}'."}, is_error=True)
+    if bool(matched.get("executable")):
+        try:
+            spec = get_operator(operator_code)
+            matched["entry_point"] = spec.entry_point
+            matched["matrix_format"] = spec.matrix_format
+            matched["max_dimension"] = 512
+        except KeyError:
+            pass
+    return _tool_result(matched)
+
+
+@mcp.tool(
+    title="Generate multi-candidate optimizations via Agnes AI",
+    description="Trigger Nucleus Sampling (Top-p) multi-candidate generation, AST deduplication, and verification for a supported experiment.",
+)
+def generate_candidates(
+    experiment_id: str,
+    source_code: str,
+    instructions: str = "",
+    function_name: str = "sparse_gemm",
+    top_p: float = 0.9,
+    temperature: float = 0.7,
+    max_tokens: int = 1024,
+    token: str = "",
+) -> CallToolResult:
+    try:
+        ok, payload = _http_call(
+            "POST",
+            f"/api/v1/experiments/{experiment_id}/candidates/generate",
+            token=token,
+            json_body={
+                "source_code": source_code,
+                "function_name": function_name,
+                "language": "Python",
+                "instructions": instructions,
+                "top_p": top_p,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "num_candidates": 5,
+            },
+            timeout=15.0,
+        )
+        return _tool_result(payload, is_error=not ok)
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Get generated candidates for a batch",
+    description="Retrieve generated candidate implementations, deduplication status, verification outcomes, and rankings for a batch ID.",
+)
+def get_candidates(batch_id: str, token: str = "") -> CallToolResult:
+    try:
+        ok, payload = _http_call("GET", f"/api/v1/candidates/batches/{batch_id}", token=token)
+        return _tool_result(payload, is_error=not ok)
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Compare candidates (AST diversity & similarity)",
+    description="Return AST-verified strategy classifications, structural diversity, near-duplicate similarity pairs, and benchmark stability for a batch.",
+)
+def compare_candidates(batch_id: str, token: str = "") -> CallToolResult:
+    try:
+        ok, payload = _http_call("GET", f"/api/v1/candidates/batches/{batch_id}/intelligence", token=token)
+        return _tool_result(payload, is_error=not ok)
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Request human approval for a candidate",
+    description=(
+        "Create/check an out-of-band human approval request bound to the candidate source hash, workload, and experiment. "
+        "MCP agents cannot grant themselves human approval."
+    ),
+)
+def request_approval(source_id: str, note: str = "", token: str = "") -> CallToolResult:
+    return review_candidate(source_id=source_id, decision="request_approval", note=note, token=token)
+
+
+@mcp.tool(
+    title="Run authorized experiment benchmark",
+    description="Execute an authorized experiment in the isolated sandbox with numerical verification and median latency benchmarking.",
+)
+def run_benchmark(experiment_id: str, token: str = "") -> CallToolResult:
+    return run_experiment(experiment_id=experiment_id, token=token)
+
+
+@mcp.tool(
+    title="Verify candidate numerical accuracy",
+    description="Return strictly numerical verification results (status, max_abs_error, oracle, atol) for a run ID.",
+)
+def verify_candidate(run_id: str, token: str = "") -> CallToolResult:
+    try:
+        ok, payload = _http_call("GET", f"/api/v1/runs/{run_id}/results", token=token)
+        if not ok or not isinstance(payload, dict):
+            return _tool_result(payload, is_error=True)
+        run_info = payload.get("run") or {}
+        ver = payload.get("verification") or {}
+        passed = run_info.get("status") == "succeeded" and ver.get("status") == "pass"
+        return _tool_result(
+            {
+                "run_id": run_id,
+                "run_status": run_info.get("status"),
+                "passed": passed,
+                "verification": ver,
+            }
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Get asynchronous experiment run status",
+    description="Retrieve lifecycle status (queued, running, succeeded, failed) for an experiment run ID.",
+)
+def get_experiment_status(run_id: str, token: str = "") -> CallToolResult:
+    return get_run_status(run_id=run_id, token=token)
+
+
+@mcp.tool(
+    title="Get best verified candidate in a batch",
+    description="Return the fastest eligible verified candidate from a batch. Returns winner=null if no candidate passed numerical verification.",
+)
+def get_best_candidate(batch_id: str, token: str = "") -> CallToolResult:
+    try:
+        ok, payload = _http_call("GET", f"/api/v1/candidates/batches/{batch_id}", token=token)
+        if not ok or not isinstance(payload, dict):
+            return _tool_result(payload, is_error=True)
+        winner_id = payload.get("winner_candidate_id") if payload.get("has_valid_winner") else None
+        candidates = payload.get("candidates") or []
+        winner = next(
+            (
+                c
+                for c in candidates
+                if c.get("candidate_id") == winner_id
+                and (c.get("evaluation") or {}).get("verification_status") == "pass"
+            ),
+            None,
+        )
+        return _tool_result(
+            {
+                "batch_id": batch_id,
+                "has_valid_winner": winner is not None,
+                "winner": winner,
+                "no_winner_reason": None if winner is not None else payload.get("no_winner_reason", "No verified passing candidate."),
+            }
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        return _tool_result({"error": str(exc)}, is_error=True)
+
+
+@mcp.tool(
+    title="Get full experiment correctness and performance report",
+    description="Return complete correctness, error tolerance, memory, runtime, and environment evidence for a run ID. Speedup is withheld if verification fails.",
+)
+def get_experiment_report(run_id: str, token: str = "") -> CallToolResult:
+    return get_results(run_id=run_id, token=token)
+
+
+@mcp.tool(
     name="open_operatorlab_workbench",
     title="OperatorLab Workbench",
     description="Open the interactive OperatorLab MCP App workbench to browse operators and verify kernels in the sandbox.",

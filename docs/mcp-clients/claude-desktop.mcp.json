@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "operatorlab": {
+      "command": "/Users/sarthak/Desktop/agenes/backend/.venv/bin/python",
+      "args": ["-m", "app.mcp_server"],
+      "env": {
+        "PYTHONPATH": "/Users/sarthak/Desktop/agenes/backend",
+        "OPERATORLAB_API_URL": "http://127.0.0.1:8000",
+        "OPERATORLAB_API_TOKEN": "${OPERATORLAB_API_TOKEN}"
+      }
+    }
+  }
+}

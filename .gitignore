@@ -3,10 +3,17 @@ dist/
 *.tsbuildinfo
 .vite/
 .trae-html-share-packages/
+.env
+.env.*
+!.env.example
 backend/.venv/
 backend/.env
+backend/backend:.env
+backend/.env.*
+!backend/.env.example
 __pycache__/
 .pytest_cache/
 *.pyc
 .mypy_cache/
+*.egg-info/
 .DS_Store
