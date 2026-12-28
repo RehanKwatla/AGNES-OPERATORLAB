@@ -32,6 +32,11 @@ services:
         value: "false"
       - key: RQ_QUEUE_NAME
         value: operatorlab
+      # Fail closed if OS isolation (bubblewrap) is unavailable in the container.
+      # NOTE: Managed PaaS free tiers may block unprivileged user namespaces; use a
+      # dedicated Linux sandbox worker host rather than downgrading this policy.
+      - key: SANDBOX_OS_ISOLATION
+        value: required
       # This public demo account is isolated from private user accounts. Its
       # password is already part of the demo sign-in flow in the frontend.
       - key: SEED_USER_PASSWORD
