@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Fixed monochrome Activity Bar SVG icon (`media/icon.svg`) by removing the solid background rectangle so VS Code masks the 3×3 sparse-matrix grid properly.
+
 ## 1.2.0
 
 - Redesigned sidebar into a 4-stage researcher workflow (`Analyze`, `Experiment`, `Optimize`, `Results`) with progressive disclosure.
