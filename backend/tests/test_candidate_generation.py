@@ -98,6 +98,7 @@ def test_correctness_first_ranking_rejects_faster_incorrect_and_unverified():
     trusted_cases = [{
         "measurement_method": "host_wall_process",
         "measurement_verified": True,
+        "measurement_status": "MEASUREMENT_VERIFIED",
         "reference_measurement_record_sha256": "e" * 64,
         "baseline_measurement_record_sha256": "a" * 64,
         "candidate_measurement_record_sha256": "b" * 64,

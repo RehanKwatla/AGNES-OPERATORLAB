@@ -12,6 +12,7 @@ import errno
 import hashlib
 import os
 import platform
+import signal
 import sys
 from pathlib import Path
 from typing import Callable
@@ -20,6 +21,7 @@ TARGET_UID = 65534
 TARGET_GID = 65534
 PROFILE_NAME = "landlock-seccomp-dropuid-v1"
 PR_SET_NO_NEW_PRIVS = 38
+PR_SET_PDEATHSIG = 1
 PR_CAPBSET_DROP = 24
 LANDLOCK_CREATE_RULESET_VERSION = 1
 LANDLOCK_RULE_PATH_BENEATH = 1
@@ -61,7 +63,7 @@ DENIED_SYSCALLS = (
     "perf_event_open", "keyctl", "add_key", "request_key", "init_module", "finit_module",
     "delete_module", "reboot", "kexec_load", "kexec_file_load", "swapon", "swapoff", "mknod",
     "mknodat", "setuid", "setgid", "setreuid", "setregid", "setresuid", "setresgid", "setgroups",
-    "capset", "chroot", "sethostname", "setdomainname", "iopl", "ioperm", "open_by_handle_at",
+    "capset", "prctl", "chroot", "sethostname", "setdomainname", "iopl", "ioperm", "open_by_handle_at",
     "name_to_handle_at", "io_uring_setup", "io_uring_enter", "io_uring_register",
 )
 
@@ -163,7 +165,17 @@ def _install_seccomp(lib: ctypes.CDLL) -> None:
         lib.seccomp_release(ctx)
 
 
-def make_preexec(workdir: Path, scratch: Path, *, memory_bytes: int, cpu_seconds: int, file_bytes: int, nofile: int, limits_fd: int) -> Callable[[], None]:
+def make_preexec(
+    workdir: Path,
+    scratch: Path,
+    *,
+    memory_bytes: int,
+    cpu_seconds: int,
+    file_bytes: int,
+    nofile: int,
+    limits_fd: int,
+    parent_pid: int | None = None,
+) -> Callable[[], None]:
     """Build the exact child setup installed before exec; candidate never runs as root."""
     if not sys.platform.startswith("linux"):
         raise RuntimeError("linux_worker_profile_required")
@@ -173,6 +185,7 @@ def make_preexec(workdir: Path, scratch: Path, *, memory_bytes: int, cpu_seconds
     seccomp = ctypes.CDLL(library_name, use_errno=True)
     workdir_name = str(workdir.resolve())
     scratch_name = str(scratch.resolve())
+    expected_parent_pid = os.getpid() if parent_pid is None else parent_pid
 
     def install() -> None:
         import resource
@@ -191,6 +204,10 @@ def make_preexec(workdir: Path, scratch: Path, *, memory_bytes: int, cpu_seconds
                 ).encode("ascii"),
             )
             libc = _libc()
+            if libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
+                raise OSError(ctypes.get_errno(), "PR_SET_PDEATHSIG failed")
+            if os.getppid() != expected_parent_pid:
+                raise RuntimeError("worker_parent_exited_before_security_setup")
             if libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
                 raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS failed")
             _landlock_apply(workdir_name, scratch_name)
@@ -203,6 +220,13 @@ def make_preexec(workdir: Path, scratch: Path, *, memory_bytes: int, cpu_seconds
             os.setresuid(TARGET_UID, TARGET_UID, TARGET_UID)
             if os.geteuid() != TARGET_UID or os.getegid() != TARGET_GID:
                 raise RuntimeError("worker_uid_transition_failed")
+            # Linux clears PR_SET_PDEATHSIG across privileged credential
+            # transitions. Re-arm it after dropping to the candidate identity
+            # and repeat the parent check to close the setup race.
+            if libc.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0) != 0:
+                raise OSError(ctypes.get_errno(), "PR_SET_PDEATHSIG re-arm failed")
+            if os.getppid() != expected_parent_pid:
+                raise RuntimeError("worker_parent_exited_during_security_setup")
             _install_seccomp(seccomp)
             os.close(limits_fd)
         except BaseException as exc:
@@ -274,6 +298,7 @@ for fd in range(3, 256):
 libc = ctypes.CDLL(None, use_errno=True)
 assert libc.mount(None, None, None, 0, None) == -1 and ctypes.get_errno() == errno.EPERM, 'mount_not_denied'
 assert libc.unshare(0x00020000) == -1 and ctypes.get_errno() == errno.EPERM, 'unshare_not_denied'
+assert libc.prctl(0, 0, 0, 0, 0) == -1 and ctypes.get_errno() == errno.EPERM, 'prctl_not_denied'
 try: socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 except OSError as exc: assert exc.errno == errno.EPERM, ('socket', exc.errno)
 else: raise AssertionError('socket_not_denied')

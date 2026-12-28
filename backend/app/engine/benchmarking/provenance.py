@@ -14,6 +14,8 @@ def has_trusted_case_measurements(cases: object) -> bool:
             return False
         if case.get("measurement_method") != TRUSTED_TIMING_METHOD or case.get("measurement_verified") is not True:
             return False
+        if case.get("measurement_status") != "MEASUREMENT_VERIFIED":
+            return False
         for key in (
             "reference_measurement_record_sha256",
             "baseline_measurement_record_sha256",

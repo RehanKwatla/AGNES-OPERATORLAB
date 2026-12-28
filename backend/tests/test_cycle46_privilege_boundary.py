@@ -65,6 +65,8 @@ def dot_product(a, b):
     mount_errno = ctypes.get_errno()
     unshare_rc = libc.unshare(0x00020000)
     unshare_errno = ctypes.get_errno()
+    prctl_rc = libc.prctl(0, 0, 0, 0, 0)
+    prctl_errno = ctypes.get_errno()
     try: socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     except OSError as exc: socket_result = f"{exc.errno}"
     else: raise RuntimeError('network_socket_was_created')
@@ -83,6 +85,7 @@ def dot_product(a, b):
     setuid_rc = libc.setuid(0)
     setuid_errno = ctypes.get_errno()
     os.write(2, (f"MOUNT={mount_rc}:{mount_errno} UNSHARE={unshare_rc}:{unshare_errno} "
+                 f"PRCTL={prctl_rc}:{prctl_errno} "
                  f"SOCKET={socket_result} FORK={fork_result} HIDDEN={len(hidden)} "
                  f"OWN_RECORD_BLOCKED={own_record_blocked} SETUID={setuid_rc}:{setuid_errno}\n").encode())
     return np.dot(a, b)
@@ -111,6 +114,7 @@ def test_raw_mount_namespace_network_fork_and_uid_escalation_attempts_are_denied
         assert result.measurement_verified, result.stderr
         assert "MOUNT=-1:1" in result.stderr
         assert "UNSHARE=-1:1" in result.stderr
+        assert "PRCTL=-1:1" in result.stderr
         assert "SOCKET=1" in result.stderr
         assert "FORK=1" in result.stderr
         assert "HIDDEN=7" in result.stderr

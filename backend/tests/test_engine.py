@@ -199,9 +199,9 @@ def test_scipy_candidate_matches_the_reference_and_keeps_every_sample():
     assert report.environment["device"] == "cpu"
     assert report.environment["candidate_code_imported_in_api_process"] is False
     assert case.candidate_memory is not None
-    # Worker-reported RSS is not trusted. Host-side RSS accounting is not yet
-    # available per invocation, so memory metrics are explicitly omitted.
-    assert case.candidate_memory.peak_rss_bytes is None
+    # Kernel-attributed wait4 RSS is trusted for the isolated worker process.
+    assert case.candidate_memory.peak_rss_bytes is not None
+    assert case.candidate_memory.peak_rss_bytes > 0
     assert case.candidate_memory.peak_tracemalloc_bytes is None
     assert "tracemalloc" in case.candidate_memory.tracemalloc_meaning
     assert report.run_id

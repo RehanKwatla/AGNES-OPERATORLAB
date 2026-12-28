@@ -58,6 +58,10 @@ class CaseReport(BaseModel):
     resource_limits: dict[str, str] = Field(default_factory=dict)
     measurement_method: str = "host_wall_process"
     measurement_verified: bool = False
+    measurement_status: Literal[
+        "UNVERIFIED", "MEASUREMENT_PENDING", "MEASUREMENT_VERIFIED", "MEASUREMENT_FAILED"
+    ] = "UNVERIFIED"
+    trusted_resource_usage: dict[str, list[dict[str, float | int]]] = Field(default_factory=dict)
     reference_measurement_record_sha256: str | None = None
     baseline_measurement_record_sha256: str | None = None
     candidate_measurement_record_sha256: str | None = None

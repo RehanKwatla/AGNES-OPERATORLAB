@@ -323,6 +323,11 @@ def _run_case(
         resource_limits=candidate_worker.resource_limits or reference_worker.resource_limits,
         measurement_method="host_wall_process",
         measurement_verified=measurement_integrity,
+        measurement_status=("MEASUREMENT_VERIFIED" if measurement_integrity else "MEASUREMENT_FAILED"),
+        trusted_resource_usage={
+            role: list(workers[role].resource_usage_samples or [])
+            for role in ("reference", "baseline", "candidate")
+        },
         reference_measurement_record_sha256=reference_worker.measurement_record_sha256,
         baseline_measurement_record_sha256=baseline_worker.measurement_record_sha256,
         candidate_measurement_record_sha256=candidate_worker.measurement_record_sha256,

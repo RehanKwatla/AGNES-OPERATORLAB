@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 import os
+import math
 import shutil
 import signal
 import subprocess
@@ -159,6 +160,8 @@ class WorkerResult:
     measurement_verified: bool = False
     measurement_record_sha256: str | None = None
     measurement_record: dict | None = None
+    measurement_status: str = "UNVERIFIED"
+    resource_usage_samples: list[dict[str, float | int]] | None = None
 
 
 def _measurement_record_digest(record: dict) -> str:
@@ -170,11 +173,26 @@ def _measurement_record_digest(record: dict) -> str:
 def validate_worker_measurement(result: WorkerResult) -> bool:
     """Validate parent-issued measurement provenance before runner publication."""
     record = result.measurement_record
-    if not result.measurement_verified or not isinstance(record, dict):
+    if (
+        not result.measurement_verified
+        or result.measurement_status != "MEASUREMENT_VERIFIED"
+        or not isinstance(record, dict)
+    ):
         return False
     if result.measurement_record_sha256 != _measurement_record_digest(record):
         return False
     if record.get("measurement_id") != result.measurement_id:
+        return False
+    if (
+        not isinstance(record.get("execution_identity"), str)
+        or len(record["execution_identity"]) != 32
+        or not isinstance(record.get("worker_pid"), int)
+        or record["worker_pid"] <= 0
+        or not isinstance(record.get("host_identity"), str)
+        or len(record["host_identity"]) != 64
+        or record.get("resource_accounting_method") != "wait4_rusage"
+        or record.get("resource_accounting_scope") != "worker_process"
+    ):
         return False
     if record.get("method") != "host_wall_process" or result.measurement_method != "host_wall_process":
         return False
@@ -191,11 +209,61 @@ def validate_worker_measurement(result: WorkerResult) -> bool:
     expected = [value / 1_000_000_000 for value in sample_ns]
     if result.samples != expected:
         return False
+    usage = record.get("resource_usage_samples")
+    if not isinstance(usage, list) or len(usage) != requested:
+        return False
+    for item in usage:
+        if not isinstance(item, dict):
+            return False
+        user = item.get("user_cpu_seconds")
+        system = item.get("system_cpu_seconds")
+        peak = item.get("peak_rss_bytes")
+        if (
+            not isinstance(user, (int, float)) or isinstance(user, bool)
+            or not math.isfinite(user) or user < 0
+            or not isinstance(system, (int, float)) or isinstance(system, bool)
+            or not math.isfinite(system) or system < 0
+            or not isinstance(peak, int) or isinstance(peak, bool) or peak < 0
+        ):
+            return False
+    if result.resource_usage_samples != usage:
+        return False
     if result.returncode != 0 or result.timed_out or result.output_bytes is None:
         return False
     if record.get("output_sha256") != hashlib.sha256(result.output_bytes).hexdigest():
         return False
     return True
+
+
+def _wait4_worker(process: subprocess.Popen, timeout_seconds: float):
+    """Reap one trusted worker and collect kernel-attributed child usage."""
+    if not sys.platform.startswith("linux") or not hasattr(os, "wait4"):
+        raise RuntimeError("trusted_wait4_resource_accounting_unavailable")
+    deadline = time.monotonic() + timeout_seconds
+    timed_out = False
+    while True:
+        try:
+            pid, status, usage = os.wait4(process.pid, os.WNOHANG)
+        except InterruptedError:
+            continue
+        if pid == process.pid:
+            process.returncode = os.waitstatus_to_exitcode(status)
+            return process.returncode, usage, timed_out
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            timed_out = True
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            while True:
+                try:
+                    _pid, status, usage = os.wait4(process.pid, 0)
+                    process.returncode = os.waitstatus_to_exitcode(status)
+                    return process.returncode, usage, timed_out
+                except InterruptedError:
+                    continue
+        time.sleep(min(0.005, remaining))
 
 
 def _cap_limit(resource_id: int, value: int) -> str:
@@ -449,7 +517,11 @@ def _workload_fingerprint(workdir: Path) -> str:
 
     digest = hashlib.sha256()
     for path in sorted(workdir.iterdir(), key=lambda item: item.name):
-        if path.name in {"limits.txt", "stdout.txt", "stderr.txt", "worker_error.txt"}:
+        if (
+            path.name in {"limits.txt", "stderr.txt", "worker_error.txt"}
+            or path.name.startswith("stdout-")
+            or path.name.startswith("stderr-")
+        ):
             continue
         if path.name.endswith(("_output.npy", "_metrics.json")):
             continue
@@ -543,8 +615,10 @@ def run_worker(
     }
     (workdir / "job.json").write_text(json.dumps(job))
     scratch = _prepare_worker_workspace(workdir)
-    stdout_path = workdir / "stdout.txt"
-    stderr_path = workdir / "stderr.txt"
+    measurement_id = uuid.uuid4().hex
+    execution_identity = uuid.uuid4().hex
+    stdout_path = workdir / f"stdout-{execution_identity}.npy"
+    stderr_path = workdir / f"stderr-{execution_identity}.txt"
     requested_samples = 1 if role == "reference" else int(samples)
     warmup_count = 0 if role == "reference" else int(warmup)
     resource_context = (memory_bytes, max(1, int(timeout_seconds) + 1), 32 * 1024 * 1024, 256)
@@ -554,11 +628,13 @@ def run_worker(
         execution_context=resource_context,
     )
     measured_ns: list[int] = []
+    resource_usage_samples: list[dict[str, float | int]] = []
     outputs = []
     stderr = ""
     failure: str | None = None
     timed_out = False
     final_returncode: int | None = None
+    worker_pid: int | None = None
     iterations = [(False, index) for index in range(warmup_count)] + [
         (True, index) for index in range(requested_samples)
     ]
@@ -600,20 +676,12 @@ def run_worker(
                 started_ns = time.perf_counter_ns()
                 try:
                     process = subprocess.Popen(command, **popen_kwargs)
+                    worker_pid = process.pid
                 except (OSError, subprocess.SubprocessError) as exc:
                     failure = f"worker_launch_failed:{type(exc).__name__}"
                     break
-                try:
-                    process.wait(timeout=timeout_seconds)
-                except subprocess.TimeoutExpired:
-                    timed_out = True
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    process.wait()
+                final_returncode, wait_usage, timed_out = _wait4_worker(process, timeout_seconds)
                 finished_ns = time.perf_counter_ns()
-            final_returncode = process.returncode
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             failure = f"worker_security_setup_failed:{type(exc).__name__}"
             break
@@ -639,11 +707,17 @@ def run_worker(
                 failure = "invalid_host_measurement"
                 break
             measured_ns.append(elapsed_ns)
+            resource_usage_samples.append({
+                "user_cpu_seconds": float(wait_usage.ru_utime),
+                "system_cpu_seconds": float(wait_usage.ru_stime),
+                "peak_rss_bytes": int(wait_usage.ru_maxrss) * 1024,
+            })
             outputs.append(output_array)
 
     measurement_verified = (
         failure is None
         and len(measured_ns) == requested_samples
+        and len(resource_usage_samples) == requested_samples
         and len(outputs) == requested_samples
         and all(value > 0 for value in measured_ns)
     )
@@ -667,18 +741,25 @@ def run_worker(
         stderr = _sanitize(stderr + "\nmeasurement rejected: " + failure, workdir)
         measurement_verified = False
         measured_ns = []
+        resource_usage_samples = []
         outputs = []
         output_bytes = None
         shape = dtype = nbytes = None
         consistent = None
 
-    measurement_id = uuid.uuid4().hex
     source_digest = hashlib.sha256((source or "<trusted-reference>").encode("utf-8")).hexdigest()
     input_digest = hashlib.sha256(input_path.read_bytes()).hexdigest()
     output_digest = None if output_bytes is None else hashlib.sha256(output_bytes).hexdigest()
     record = {
         "measurement_id": measurement_id,
+        "execution_identity": execution_identity,
+        "worker_pid": worker_pid,
+        "host_identity": hashlib.sha256(
+            f"{sys.platform}|{sys.version}|{os.uname().release if hasattr(os, 'uname') else 'unknown'}".encode("utf-8")
+        ).hexdigest(),
         "method": "host_wall_process",
+        "resource_accounting_method": "wait4_rusage",
+        "resource_accounting_scope": "worker_process",
         "sandbox": sandbox,
         "sandbox_verified": measurement_verified,
         "role": role,
@@ -687,6 +768,7 @@ def run_worker(
         "requested_samples": requested_samples,
         "warmup": warmup_count,
         "sample_ns": measured_ns,
+        "resource_usage_samples": resource_usage_samples,
         "output_sha256": output_digest,
         "returncode": final_returncode,
         "timed_out": timed_out,
@@ -704,7 +786,10 @@ def run_worker(
         samples=samples_seconds,
         warmup=warmup_count,
         peak_tracemalloc=None,
-        ru_maxrss=None,
+        ru_maxrss=(
+            int(resource_usage_samples[-1]["peak_rss_bytes"]) // 1024
+            if resource_usage_samples else None
+        ),
         shape=shape,
         dtype=dtype,
         nbytes=nbytes,
@@ -719,9 +804,12 @@ def run_worker(
         measurement_verified=measurement_verified,
         measurement_record_sha256=record_digest,
         measurement_record=record,
+        measurement_status="MEASUREMENT_VERIFIED" if measurement_verified else "MEASUREMENT_FAILED",
+        resource_usage_samples=resource_usage_samples,
     )
     if result.measurement_verified and not validate_worker_measurement(result):
         result.measurement_verified = False
+        result.measurement_status = "MEASUREMENT_FAILED"
         result.samples = []
         result.sandbox = "unconfirmed"
     return result
