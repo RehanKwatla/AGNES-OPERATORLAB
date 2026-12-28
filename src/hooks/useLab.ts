@@ -1,9 +1,40 @@
+import { currentSuggestion } from '../source-selection'
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, type ActivityItem, type Analysis, type CompareRunsResponse, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type RunSummary, type ScalingSweepResponse, type Settings, type UsageSummary } from '../api/client'
 
 const TOKEN_KEY = 'operatorlab-token'
 const EXPERIMENT_KEY = 'operatorlab-experiment'
 const DEMO_TOKEN = 'demo-session'
+const DEMO_PROJECTS_KEY = 'operatorlab-demo-projects'
+
+// Experiment responses already include the baseline's stored analysis.
+function analysisFromExperiment(experiment: Experiment): Analysis | null {
+  const baseline = [...experiment.sources].reverse().find(source => source.role === 'baseline')
+  const value = baseline?.model_metadata?.analysis
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const analysis = value as Partial<Analysis>
+  return typeof analysis.summary === 'string' && Array.isArray(analysis.findings)
+    && typeof analysis.prompt_version === 'string' && typeof analysis.model === 'string'
+    ? analysis as Analysis : null
+}
+
+function readDemoProjects(): Project[] {
+  try {
+    const stored: unknown = JSON.parse(sessionStorage.getItem(DEMO_PROJECTS_KEY) ?? 'null')
+    if (Array.isArray(stored) && stored.every(project =>
+      project && typeof project.id === 'string' && typeof project.name === 'string' &&
+      typeof project.description === 'string' && typeof project.status === 'string'
+    )) return stored as Project[]
+  } catch {
+    // An invalid local demo cache can be replaced with the seed project.
+  }
+  return [createDemoState().project]
+}
+
+function saveDemoProjects(projects: Project[]): Project[] {
+  sessionStorage.setItem(DEMO_PROJECTS_KEY, JSON.stringify(projects))
+  return projects
+}
 
 const DEMO_OPERATORS: Operator[] = [
   { id: 'op-sparse-gemm', code: 'sparse-gemm', name: 'Sparse GEMM', category: 'Matrix', summary: 'Sparse matrix multiplication · CSR', tag: 'SPARSE · CSR', symbol: '▤', executable: true },
@@ -117,7 +148,7 @@ export function useLab(notify: (message: string) => void) {
     if (!token) return
     if (token === DEMO_TOKEN) {
       const demo = createDemoState()
-      setProjects([demo.project])
+      setProjects(readDemoProjects())
       setOperators(prev => (prev.length > 0 ? prev : DEMO_OPERATORS))
       setHistory(demo.history)
       setActivity(demo.activity)
@@ -150,14 +181,9 @@ export function useLab(notify: (message: string) => void) {
       ])
       setExperiment(restored)
       setExperimentRuns(runsPage.items)
-      const suggestionSource = [...restored.sources].reverse().find(source => source.role === 'suggestion')
+      const suggestionSource = currentSuggestion(restored.sources)
       setSuggestion(suggestionSource ? { source_id: suggestionSource.id, content: suggestionSource.content } : null)
-      try {
-        setAnalysis(await api.storedAnalysis(token, experimentId))
-      } catch (cause) {
-        if (!(cause instanceof ApiError) || cause.status !== 404) throw cause
-        setAnalysis(null)
-      }
+      setAnalysis(analysisFromExperiment(restored))
       const previous = historyPage.items.find(item => item.experiment_id === experimentId && item.run_id)
       if (previous?.run_id) setRun(await api.runResults(token, previous.run_id))
     } catch {
@@ -251,14 +277,9 @@ export function useLab(notify: (message: string) => void) {
       sessionStorage.setItem(EXPERIMENT_KEY, experimentId)
       const restored = await api.experiment(token, experimentId)
       setExperiment(restored)
-      const suggestionSource = [...restored.sources].reverse().find(source => source.role === 'suggestion')
+      const suggestionSource = currentSuggestion(restored.sources)
       setSuggestion(suggestionSource ? { source_id: suggestionSource.id, content: suggestionSource.content } : null)
-      try {
-        setAnalysis(await api.storedAnalysis(token, experimentId))
-      } catch (cause) {
-        if (!(cause instanceof ApiError) || cause.status !== 404) throw cause
-        setAnalysis(null)
-      }
+      setAnalysis(analysisFromExperiment(restored))
       const previous = history.find(item => item.experiment_id === experimentId && item.run_id)
       if (previous?.run_id) setRun(await api.runResults(token, previous.run_id))
       else setRun(null)
@@ -294,23 +315,26 @@ export function useLab(notify: (message: string) => void) {
       remember(result.access_token, result.user.display_name)
       notify('Account created')
     }),
-    logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); setToken(null); setProjects([]); setHistory([]); setActivity([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setReviewState({ source_id: '', decision: 'awaiting', reviewer: null }); setRun(null) },
+    logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); sessionStorage.removeItem(DEMO_PROJECTS_KEY); setToken(null); setProjects([]); setHistory([]); setActivity([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setReviewState({ source_id: '', decision: 'awaiting', reviewer: null }); setRun(null) },
     createProject: (name: string, description: string) => guard(async () => {
-      if (!token) return
+      if (!token) throw new Error('Sign in to create a project.')
       if (token === DEMO_TOKEN) {
         const created: Project = { id: `demo-proj-${Date.now()}`, name, description, status: 'active', experiment_count: 0, last_run_at: null }
-        setProjects(prev => [created, ...prev])
+        setProjects(prev => saveDemoProjects([created, ...prev]))
         notify('Project created (demo)')
         return
       }
       const created = await api.createProject(token, name, description)
       setProjects(prev => [created, ...prev.filter(project => project.id !== created.id)])
       notify('Project created')
+      // Activity is independent of project creation. A failed refresh must not
+      // make a committed project appear to have failed.
+      void api.activity(token).then(page => setActivity(page.items)).catch(() => {})
     }),
     updateProject: (projectId: string, body: { name?: string; description?: string; status?: 'active' | 'archived' }) => guard(async () => {
       if (!token) return
       if (token === DEMO_TOKEN) {
-        setProjects(prev => prev.map(p => (p.id === projectId ? { ...p, ...body } : p)))
+        setProjects(prev => saveDemoProjects(prev.map(p => (p.id === projectId ? { ...p, ...body } : p))))
         notify('Project updated (demo)')
         return
       }
@@ -321,7 +345,7 @@ export function useLab(notify: (message: string) => void) {
     deleteProject: (projectId: string) => guard(async () => {
       if (!token) return
       if (token === DEMO_TOKEN) {
-        setProjects(prev => prev.filter(p => p.id !== projectId))
+        setProjects(prev => saveDemoProjects(prev.filter(p => p.id !== projectId)))
         if (experiment?.project_id === projectId) {
           setExperiment(null)
           setAnalysis(null)
@@ -438,6 +462,10 @@ export function useLab(notify: (message: string) => void) {
       }
       const updated = await api.updateBaselineSource(token, experiment.id, filename, content, origin)
       setExperiment(updated)
+      setAnalysis(null)
+      setSuggestion(null)
+      setReviewState({ source_id: '', decision: 'awaiting', reviewer: null })
+      setRun(null)
       notify('Baseline source updated')
     }),
     saveCandidate: (content: string) => guard(async () => {
@@ -449,6 +477,10 @@ export function useLab(notify: (message: string) => void) {
       }
       const updated = await api.saveCandidate(token, experiment.id, content)
       setExperiment(updated)
+      const saved = currentSuggestion(updated.sources)
+      setSuggestion(saved ? { source_id: saved.id, content: saved.content } : null)
+      setReviewState({ source_id: saved?.id ?? '', decision: 'awaiting', reviewer: null })
+      setRun(null)
       notify('Candidate saved. It is not verified until you run it.')
     }),
     analyze: () => guard(async () => {

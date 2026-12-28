@@ -1,4 +1,6 @@
-const base = import.meta.env.VITE_API_URL ?? ''
+// Production requests use the same-origin /api rewrite in vercel.json.
+// A stale VITE_API_URL must not bypass that proxy and trigger browser CORS.
+const base = import.meta.env.DEV ? (import.meta.env.VITE_API_URL ?? '') : ''
 
 export class ApiError extends Error {
   status: number
@@ -103,7 +105,6 @@ export const api = {
   saveCandidate: (token: string, experimentId: string, content: string) => request<Experiment>(`/api/v1/experiments/${experimentId}/candidate`, { method: 'POST', token, body: { filename: 'candidate.py', content, origin: 'editor' } }),
   experiment: (token: string, experimentId: string) => request<Experiment>(`/api/v1/experiments/${experimentId}`, { token }),
   analyze: (token: string, experimentId: string) => request<Analysis>(`/api/v1/experiments/${experimentId}/analysis`, { method: 'POST', token }),
-  storedAnalysis: (token: string, experimentId: string) => request<Analysis>(`/api/v1/experiments/${experimentId}/analysis`, { token }),
   suggest: (token: string, experimentId: string) => request<{ source_id: string; content: string }>(`/api/v1/experiments/${experimentId}/suggestions`, { method: 'POST', token }),
   review: (token: string, sourceId: string, decision: 'approved' | 'rejected') => request<{ decision: string }>(`/api/v1/sources/${sourceId}/review`, { method: 'POST', token, body: { decision, note: '' } }),
   createRun: (token: string, experimentId: string) => request<{ id: string; status: string }>('/api/v1/runs', { method: 'POST', token, body: { experiment_id: experimentId } }),
