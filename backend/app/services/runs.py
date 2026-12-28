@@ -66,6 +66,27 @@ def create_run(db: Session, user: User, experiment_id: UUID) -> RunResponse:
             "suggestion_rejected",
             "The latest candidate suggestion was rejected. Save or generate a new candidate before running.",
         )
+    if isinstance(review, dict) and review.get("decision") == "approved":
+        current_workload = {
+            "operator_id": str(experiment.operator_id),
+            "rows": experiment.rows,
+            "cols": experiment.cols,
+            "inner_dim": experiment.inner_dim,
+            "density": experiment.density,
+            "seed": experiment.seed,
+            "dtype": experiment.dtype,
+            "atol": experiment.atol,
+        }
+        if (
+            (review.get("user_id") and review.get("user_id") != str(user.id))
+            or (review.get("candidate_sha256") and review.get("candidate_sha256") != suggestion.content_sha256)
+            or (review.get("workload_snapshot") and review.get("workload_snapshot") != current_workload)
+        ):
+            raise AppError(
+                409,
+                "approval_stale",
+                "Candidate or workload configuration changed after approval. Re-approve in OperatorLab before running.",
+            )
     run = Run(
         experiment_id=experiment.id,
         requested_by_user_id=user.id,

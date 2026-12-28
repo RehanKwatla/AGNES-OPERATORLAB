@@ -80,6 +80,19 @@ def suggest_candidate(db: Session, user: User, experiment_id) -> SuggestionResul
     )
 
 
+def _workload_snapshot(experiment) -> dict:
+    return {
+        "operator_id": str(experiment.operator_id),
+        "rows": experiment.rows,
+        "cols": experiment.cols,
+        "inner_dim": experiment.inner_dim,
+        "density": experiment.density,
+        "seed": experiment.seed,
+        "dtype": experiment.dtype,
+        "atol": experiment.atol,
+    }
+
+
 def review_source(db: Session, user: User, source_id, decision: str, note: str) -> dict:
     from uuid import UUID
 
@@ -89,9 +102,71 @@ def review_source(db: Session, user: User, source_id, decision: str, note: str) 
     artifact = db.get(SourceArtifact, UUID(str(source_id)))
     if artifact is None:
         raise AppError(404, "not_found", "Source not found.")
-    owned_experiment(db, user.id, artifact.experiment_id)
+    experiment = owned_experiment(db, user.id, artifact.experiment_id)
     metadata = dict(artifact.model_metadata or {})
-    metadata["review"] = {"decision": decision, "note": note, "at": utcnow().isoformat()}
+    metadata["review"] = {
+        "decision": decision,
+        "note": note,
+        "at": utcnow().isoformat(),
+        "user_id": str(user.id),
+        "experiment_id": str(experiment.id),
+        "candidate_sha256": artifact.content_sha256,
+        "workload_snapshot": _workload_snapshot(experiment),
+    }
     artifact.model_metadata = metadata
     db.commit()
-    return {"source_id": str(artifact.id), "decision": decision, "verification_status": None}
+    return {
+        "source_id": str(artifact.id),
+        "experiment_id": str(experiment.id),
+        "decision": decision,
+        "candidate_sha256": artifact.content_sha256,
+        "workload_snapshot": metadata["review"]["workload_snapshot"],
+        "verification_status": None,
+    }
+
+
+def get_source_review_status(db: Session, user: User, source_id) -> dict:
+    from uuid import UUID
+
+    from app.core.errors import AppError
+    from app.models import SourceArtifact
+
+    artifact = db.get(SourceArtifact, UUID(str(source_id)))
+    if artifact is None:
+        raise AppError(404, "not_found", "Source not found.")
+    experiment = owned_experiment(db, user.id, artifact.experiment_id)
+    current_workload = _workload_snapshot(experiment)
+    review = None if not artifact.model_metadata else artifact.model_metadata.get("review")
+    if not isinstance(review, dict):
+        return {
+            "source_id": str(artifact.id),
+            "experiment_id": str(experiment.id),
+            "decision": "pending",
+            "approval_valid": False,
+            "invalidation_reason": None,
+            "candidate_sha256": artifact.content_sha256,
+            "workload_snapshot": current_workload,
+        }
+    decision = str(review.get("decision") or "pending")
+    invalidation_reason = None
+    approval_valid = False
+    if decision == "approved":
+        if review.get("user_id") and review.get("user_id") != str(user.id):
+            invalidation_reason = "Approval belongs to a different user."
+        elif review.get("candidate_sha256") and review.get("candidate_sha256") != artifact.content_sha256:
+            invalidation_reason = "Candidate source hash changed after approval."
+        elif review.get("workload_snapshot") and review.get("workload_snapshot") != current_workload:
+            invalidation_reason = "Workload configuration changed after approval."
+        else:
+            approval_valid = True
+    return {
+        "source_id": str(artifact.id),
+        "experiment_id": str(experiment.id),
+        "decision": decision if not invalidation_reason else "stale",
+        "approval_valid": approval_valid,
+        "invalidation_reason": invalidation_reason,
+        "candidate_sha256": artifact.content_sha256,
+        "workload_snapshot": current_workload,
+        "approved_by_user_id": review.get("user_id"),
+        "approved_at": review.get("at"),
+    }

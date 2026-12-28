@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.1
+
+- Fixed monochrome Activity Bar SVG icon (`media/icon.svg`) by removing the solid background rectangle so VS Code masks the 3×3 sparse-matrix grid properly.
+
+## 1.2.0
+
+- Redesigned sidebar into a 4-stage researcher workflow (`Analyze`, `Experiment`, `Optimize`, `Results`) with progressive disclosure.
+- Replaced inline sidebar `<textarea>` candidate editing with native VS Code editor/diff workflows and added `Approve & Run`.
+- Added reproducible Markdown experiment report export (`Copy Report` / `Open Full Report`) and workspace persistence for valid workload settings.
+- Streamlined the Python editor context menu to reduce clutter.
+
 ## 1.1.2
 
 - Added AGNES OperatorLab Activity Bar icon and Quick Actions sidebar view.

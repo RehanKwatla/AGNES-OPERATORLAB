@@ -324,6 +324,13 @@ def candidate_detail(
     return get_candidate_detail(db, user, candidate_id)
 
 
+@router.get("/sources/{source_id}/review")
+def review_status(source_id: UUID, user: User = Depends(current_user), db: Session = Depends(db_session)) -> dict:
+    from app.ai.optimizer import get_source_review_status
+
+    return get_source_review_status(db, user, source_id)
+
+
 @router.post("/sources/{source_id}/review")
 def review(source_id: UUID, payload: ReviewRequest, user: User = Depends(current_user), db: Session = Depends(db_session)) -> dict:
     return review_source(db, user, source_id, payload.decision, payload.note)

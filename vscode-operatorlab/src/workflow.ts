@@ -12,6 +12,7 @@ import type {
 export interface SelectionContext {
   uri: string
   filename: string
+  functionName?: string
   range: {
     startLine: number
     startCharacter: number
@@ -280,4 +281,62 @@ export function canApplyVerifiedOptimization(
     return { ok: false, reason: 'Candidate code does not match the verified candidate hash. Re-verify first.' }
   }
   return { ok: true }
+}
+
+export type WorkflowStage = 'analyze' | 'experiment' | 'optimize' | 'results'
+
+export function computeActiveStage(state: WorkbenchState): WorkflowStage {
+  if (state.runResults || state.executionLifecycle === 'queued' || state.executionLifecycle === 'executing') {
+    return 'results'
+  }
+  if (state.candidateCode.trim().length > 0 || state.candidateSourceId !== null) {
+    return 'optimize'
+  }
+  if (state.analysis !== null || state.experiment !== null) {
+    return 'experiment'
+  }
+  return 'analyze'
+}
+
+export function formatExperimentReportMarkdown(state: WorkbenchState): string {
+  const exp = state.experiment
+  const res = state.runResults
+  const ver = res?.verification
+  const bench = res?.benchmark
+  const env = res?.run.execution_environment ?? {}
+  const verifiedPass = ver?.status === 'pass' && res?.run.status === 'succeeded'
+  const benchClass = classifyBenchmarkOutcome(res)
+
+  const lines: string[] = [
+    '# AGNES OperatorLab — Experiment Report',
+    '',
+    `- **Experiment ID:** ${exp?.id ?? '—'}`,
+    `- **Name:** ${exp?.name ?? state.workload.name}`,
+    `- **Operator:** ${exp?.operator_code ?? state.workload.operatorCode}`,
+    `- **Dimensions (m×n×k):** ${exp?.rows ?? state.workload.rows}×${exp?.cols ?? state.workload.cols}×${exp?.inner_dim ?? state.workload.inner_dim}`,
+    `- **Density:** ${exp?.density ?? state.workload.density ?? '—'}`,
+    `- **Seed:** ${exp?.seed ?? state.workload.seed}`,
+    `- **Tolerance (atol):** ${ver?.atol ?? exp?.atol ?? state.workload.atol}`,
+    `- **Timestamp:** ${res?.run.finished_at ?? exp?.updated_at ?? new Date().toISOString()}`,
+    '',
+    '## Numerical Verification',
+    `- **Status:** ${ver?.status?.toUpperCase() ?? 'NOT RUN'}`,
+    `- **Maximum Absolute Error:** ${ver?.max_abs_error ?? '—'}`,
+    `- **Oracle:** ${ver?.oracle ?? '—'}`,
+    '',
+    '## Benchmark Measurements',
+    `- **Outcome:** ${benchClass}`,
+    `- **Baseline Median:** ${bench ? `${(bench.baseline_median_seconds * 1000).toFixed(3)} ms` : '—'}`,
+    `- **Candidate Median:** ${bench ? `${(bench.candidate_median_seconds * 1000).toFixed(3)} ms` : '—'}`,
+    `- **Verified Speedup:** ${verifiedPass && bench?.speedup != null ? `${bench.speedup.toFixed(3)}×` : '— (withheld unless verified)'}`,
+    `- **Baseline Peak Memory:** ${bench ? `${bench.baseline_peak_tracemalloc_bytes} B` : '—'}`,
+    `- **Candidate Peak Memory:** ${bench ? `${bench.candidate_peak_tracemalloc_bytes} B` : '—'}`,
+    `- **Repetitions:** ${bench ? bench.candidate_sample_seconds.length : '—'}`,
+    `- **Environment:** Python ${String(env.python ?? '—')}, NumPy ${String(env.numpy ?? '—')}, SciPy ${String(env.scipy ?? '—')}, Sandbox ${String(env.sandbox ?? '—')}`,
+    '',
+    '## Source Hashes',
+    `- **Original SHA-256:** ${state.selection ? sha256Hex(state.selection.originalCode) : '—'}`,
+    `- **Candidate SHA-256:** ${state.candidateCode.trim() ? sha256Hex(state.candidateCode) : '—'}`,
+  ]
+  return lines.join('\n')
 }
