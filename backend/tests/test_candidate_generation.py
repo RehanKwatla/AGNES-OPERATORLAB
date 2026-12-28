@@ -19,7 +19,7 @@ def test_schema_validation_enforces_locked_constraints():
     req = CandidateGenerationRequest(source_code=BASELINE)
     assert req.top_p == 0.9
     assert req.temperature == 0.7
-    assert req.max_tokens == 1024
+    assert req.max_tokens == 4096
     assert req.num_candidates == 5
 
     with pytest.raises(ValidationError):
@@ -95,6 +95,14 @@ def test_generate_five_candidates_with_duplicates_and_invalid(monkeypatch):
 
 def test_correctness_first_ranking_rejects_faster_incorrect_and_unverified():
     batch_id = uuid4()
+    trusted_cases = [{
+        "measurement_method": "host_wall_process",
+        "measurement_verified": True,
+        "measurement_status": "MEASUREMENT_VERIFIED",
+        "reference_measurement_record_sha256": "e" * 64,
+        "baseline_measurement_record_sha256": "a" * 64,
+        "candidate_measurement_record_sha256": "b" * 64,
+    }]
     c_fast_wrong = CandidateEvaluation(
         candidate_id=uuid4(),
         batch_id=batch_id,
@@ -120,6 +128,7 @@ def test_correctness_first_ranking_rejects_faster_incorrect_and_unverified():
         max_abs_error=1e-12,
         candidate_median_seconds=0.010,
         speedup=2.0,
+        cases=trusted_cases,
     )
     c_pass_faster = CandidateEvaluation(
         candidate_id=uuid4(),
@@ -129,14 +138,24 @@ def test_correctness_first_ranking_rejects_faster_incorrect_and_unverified():
         max_abs_error=1e-11,
         candidate_median_seconds=0.004,
         speedup=5.0,
+        cases=trusted_cases,
+    )
+    c_pass_untrusted = CandidateEvaluation(
+        candidate_id=uuid4(),
+        batch_id=batch_id,
+        execution_status="succeeded",
+        verification_status="pass",
+        candidate_median_seconds=0.000000001,
+        speedup=999999999.0,
     )
 
-    winner = rank_batch_evaluations([c_fast_wrong, c_timeout, c_pass_slower, c_pass_faster])
+    winner = rank_batch_evaluations([c_fast_wrong, c_timeout, c_pass_slower, c_pass_faster, c_pass_untrusted])
     assert winner == c_pass_faster.candidate_id
     assert c_pass_faster.rank == 1
     assert c_pass_slower.rank == 2
     assert c_fast_wrong.rank is None
     assert c_timeout.rank is None
+    assert c_pass_untrusted.rank is None
 
 
 def test_ranking_returns_none_when_no_candidate_passes_verification():

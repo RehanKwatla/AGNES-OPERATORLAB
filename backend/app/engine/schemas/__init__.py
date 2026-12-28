@@ -40,6 +40,8 @@ class CaseReport(BaseModel):
     dtype_ok: bool
     has_nan: bool
     has_inf: bool
+    reference_has_nan: bool = False
+    reference_has_inf: bool = False
     exit_code: int | None
     stdout: str
     stderr: str
@@ -54,6 +56,15 @@ class CaseReport(BaseModel):
     runtime_improvement_percent: float | None
     input_sha256: str
     resource_limits: dict[str, str] = Field(default_factory=dict)
+    measurement_method: str = "host_wall_process"
+    measurement_verified: bool = False
+    measurement_status: Literal[
+        "UNVERIFIED", "MEASUREMENT_PENDING", "MEASUREMENT_VERIFIED", "MEASUREMENT_FAILED"
+    ] = "UNVERIFIED"
+    trusted_resource_usage: dict[str, list[dict[str, float | int]]] = Field(default_factory=dict)
+    reference_measurement_record_sha256: str | None = None
+    baseline_measurement_record_sha256: str | None = None
+    candidate_measurement_record_sha256: str | None = None
 
 
 class RunReport(BaseModel):

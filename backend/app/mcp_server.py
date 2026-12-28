@@ -613,7 +613,7 @@ def api_generate_candidates(
     function_name: str = "sparse_gemm",
     top_p: float = 0.9,
     temperature: float = 0.7,
-    max_tokens: int = 1024,
+    max_tokens: int = 4096,
     token: str = "",
 ) -> CallToolResult:
     try:

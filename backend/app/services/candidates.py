@@ -9,11 +9,21 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.candidate_generator import generate_candidates
-from app.ai.prompt_builder import DOT_PRODUCT_PROMPT_VERSION, GENERATION_PROMPT_VERSION, LAYER_NORM_PROMPT_VERSION
+from app.ai.prompt_builder import (
+    BLOCKED_GEMM_PROMPT_VERSION,
+    DOT_PRODUCT_PROMPT_VERSION,
+    FINITE_DIFFERENCE_PROMPT_VERSION,
+    FIR_CONVOLUTION_PROMPT_VERSION,
+    GENERATION_PROMPT_VERSION,
+    LAYER_NORM_PROMPT_VERSION,
+    PREFIX_SCAN_PROMPT_VERSION,
+    TREE_REDUCTION_PROMPT_VERSION,
+)
 from app.ai.schemas import CandidateGenerationRequest
 from app.config import get_settings
-from app.core.capabilities import get_capability
+from app.core.capabilities import generation_supported_operators, get_capability
 from app.core.errors import AppError
+from app.engine.benchmarking.provenance import has_trusted_case_measurements
 from app.models import CandidateArtifact, CandidateBatch, CandidateEvaluation, Experiment, User
 from app.models.base import utcnow
 from app.repositories.access import latest_source, operator_by_id, owned_experiment, owned_project
@@ -104,10 +114,19 @@ class CandidateBatchResponse(BaseModel):
     candidates: list[CandidateSummaryResponse] = []
 
 
+def _evaluation_is_trusted(ev: CandidateEvaluation | None) -> bool:
+    return bool(
+        ev is not None
+        and ev.verification_status == "pass"
+        and ev.execution_status == "succeeded"
+        and has_trusted_case_measurements(ev.cases)
+    )
+
+
 def _eval_to_response(ev: CandidateEvaluation | None) -> CandidateEvaluationResponse | None:
     if ev is None:
         return None
-    verified = ev.verification_status == "pass" and ev.execution_status == "succeeded"
+    verified = _evaluation_is_trusted(ev)
     return CandidateEvaluationResponse(
         execution_status=ev.execution_status,
         verification_status=ev.verification_status,
@@ -166,6 +185,7 @@ def rank_batch_evaluations(evaluations: list[CandidateEvaluation]) -> UUID | Non
         if ev.execution_status == "succeeded"
         and ev.verification_status == "pass"
         and ev.candidate_median_seconds is not None
+        and has_trusted_case_measurements(ev.cases)
     ]
     for ev in evaluations:
         ev.rank = None
@@ -198,10 +218,11 @@ def create_candidate_batch(
     except KeyError as exc:
         raise AppError(422, "unsupported_operator", f"Operator '{operator.code}' is not supported.") from exc
     if not capability.candidate_generation_supported:
+        supported = ", ".join(sorted(generation_supported_operators()))
         raise AppError(
             422,
             "unsupported_operator",
-            f"Multi-candidate Nucleus Sampling is not enabled for '{operator.code}'. Supported: sparse-gemm, dot-product.",
+            f"Multi-candidate Nucleus Sampling is not enabled for '{operator.code}'. Supported: {supported}.",
         )
     if capability.requires_density and experiment.density is None:
         raise AppError(422, "invalid_experiment", f"{capability.name} experiment requires a density value.")
@@ -215,13 +236,15 @@ def create_candidate_batch(
         raise AppError(409, "batch_in_progress", "A candidate generation batch is already active for this experiment.")
 
     baseline = latest_source(db, experiment.id, "baseline")
-    prompt_ver = (
-        DOT_PRODUCT_PROMPT_VERSION
-        if capability.code == "dot-product"
-        else LAYER_NORM_PROMPT_VERSION
-        if capability.code == "layer-normalization"
-        else GENERATION_PROMPT_VERSION
-    )
+    prompt_ver = {
+        "dot-product": DOT_PRODUCT_PROMPT_VERSION,
+        "layer-normalization": LAYER_NORM_PROMPT_VERSION,
+        "blocked-gemm": BLOCKED_GEMM_PROMPT_VERSION,
+        "tree-reduction": TREE_REDUCTION_PROMPT_VERSION,
+        "prefix-scan": PREFIX_SCAN_PROMPT_VERSION,
+        "fir-convolution": FIR_CONVOLUTION_PROMPT_VERSION,
+        "finite-difference": FINITE_DIFFERENCE_PROMPT_VERSION,
+    }.get(capability.code, GENERATION_PROMPT_VERSION)
     batch = CandidateBatch(
         experiment_id=experiment.id,
         requested_by_user_id=user.id,
@@ -303,8 +326,8 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
         instructions=batch.instructions or "",
         top_p=float(cfg.get("top_p", 0.9)),
         temperature=float(cfg.get("temperature", 0.7)),
-        max_tokens=int(cfg.get("max_tokens", 1024)),
-        num_candidates=5,
+        max_tokens=int(cfg.get("max_tokens", 4096)),
+        num_candidates=int(cfg.get("num_candidates", 5)),
     )
 
     batch.status = "generating"
@@ -402,7 +425,12 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
             include_suite=include_suite,
         )
         headline = next((c for c in report.cases if c.name == "Configured input"), report.cases[0] if report.cases else None)
-        verified = report.execution_status == "succeeded" and report.verification_status == "pass"
+        case_records = [case.model_dump(mode="json") for case in report.cases]
+        verified = (
+            report.execution_status == "succeeded"
+            and report.verification_status == "pass"
+            and has_trusted_case_measurements(case_records)
+        )
 
         # Correctness gate: never record benchmark speedup/rankings for unverified candidates.
         ev = CandidateEvaluation(
@@ -411,7 +439,7 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
             execution_status=report.execution_status,
             verification_status=report.verification_status,
             rejection_reason=report.rejection_reason,
-            oracle=str(report.configuration.get("reference") or "scipy.sparse.csr_matrix multiplication"),
+            oracle=str(report.configuration.get("reference") or get_capability(batch.operator_code).reference_description),
             atol=float(report.configuration.get("atol") or experiment.atol),
             max_abs_error=report.max_absolute_error,
             max_rel_error=report.max_relative_error,
@@ -433,7 +461,7 @@ def run_candidate_batch_pipeline(db: Session, batch: CandidateBatch, *, transpor
             speedup=report.speedup if verified else None,
             runtime_improvement_percent=report.runtime_improvement_percent if verified else None,
             execution_environment=report.environment,
-            cases=[case.model_dump(mode="json") for case in report.cases],
+            cases=case_records,
         )
         db.add(ev)
         evaluations.append(ev)
@@ -464,7 +492,10 @@ def get_candidate_batch_detail(db: Session, user: User, batch_id: UUID) -> Candi
     evals = db.scalars(select(CandidateEvaluation).where(CandidateEvaluation.batch_id == batch.id)).all()
     eval_by_cand = {ev.candidate_id: ev for ev in evals}
     summaries = [_artifact_to_summary(a, eval_by_cand.get(a.id)) for a in artifacts]
-    has_winner = batch.winner_candidate_id is not None
+    winner_id = batch.winner_candidate_id
+    if not _evaluation_is_trusted(eval_by_cand.get(winner_id)):
+        winner_id = None
+    has_winner = winner_id is not None
     no_winner_reason = None if has_winner or batch.status in {"queued", "generating", "verifying"} else (
         "No candidate passed syntax validation and numerical verification."
     )
@@ -485,7 +516,7 @@ def get_candidate_batch_detail(db: Session, user: User, batch_id: UUID) -> Candi
         fallback_reason=batch.fallback_reason,
         sampling_configuration=sanitized_cfg,
         has_valid_winner=has_winner,
-        winner_candidate_id=batch.winner_candidate_id,
+        winner_candidate_id=winner_id,
         no_winner_reason=no_winner_reason,
         error_code=batch.error_code,
         error_message=batch.error_message,
@@ -532,6 +563,7 @@ def get_candidate_batch_intelligence(db: Session, user: User, batch_id: UUID):
     cand_dicts = []
     for a in artifacts:
         ev = eval_by_cand.get(a.id)
+        trusted = _evaluation_is_trusted(ev)
         cand_dicts.append(
             {
                 "candidate_id": str(a.id),
@@ -548,9 +580,9 @@ def get_candidate_batch_intelligence(db: Session, user: User, batch_id: UUID):
                     "verification_status": ev.verification_status,
                     "rejection_reason": ev.rejection_reason,
                     "max_abs_error": ev.max_abs_error,
-                    "speedup": ev.speedup,
-                    "rank": ev.rank,
-                    "candidate_sample_seconds": ev.candidate_sample_seconds,
+                    "speedup": ev.speedup if trusted else None,
+                    "rank": ev.rank if trusted else None,
+                    "candidate_sample_seconds": ev.candidate_sample_seconds if trusted else None,
                 },
             }
         )
@@ -560,5 +592,9 @@ def get_candidate_batch_intelligence(db: Session, user: User, batch_id: UUID):
         candidates=cand_dicts,
         operator_code=batch.operator_code,
         baseline_source=baseline_src,
-        winner_candidate_id=str(batch.winner_candidate_id) if batch.winner_candidate_id else None,
+        winner_candidate_id=(
+            str(batch.winner_candidate_id)
+            if _evaluation_is_trusted(eval_by_cand.get(batch.winner_candidate_id))
+            else None
+        ),
     )

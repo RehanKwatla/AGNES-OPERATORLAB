@@ -26,8 +26,10 @@ class Settings(BaseSettings):
     agnes_base_url: str = "https://apihub.agnes-ai.com/v1"
     agnes_api_key: str = ""
     agnes_model: str = "agnes-2.5-flash"
-    agnes_timeout_seconds: float = 30.0
+    agnes_timeout_seconds: float = 60.0
     nucleus_sampling_enabled: bool = True
+    sandbox_os_isolation: str = "auto"  # required, auto or disabled
+    sandbox_service_role: str = "combined"  # combined, api or worker
 
     @field_validator("database_url")
     @classmethod
@@ -40,6 +42,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def secret_is_set(self) -> "Settings":
+        if self.sandbox_os_isolation.strip().lower() not in {"required", "auto", "disabled"}:
+            raise ValueError("SANDBOX_OS_ISOLATION must be required, auto or disabled.")
+        if self.sandbox_service_role.strip().lower() not in {"combined", "api", "worker"}:
+            raise ValueError("SANDBOX_SERVICE_ROLE must be combined, api or worker.")
         if len(self.jwt_secret) < 16:
             raise ValueError("JWT_SECRET must be at least 16 characters.")
         return self

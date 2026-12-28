@@ -6,12 +6,22 @@ import httpx
 
 from app.ai.agnes_client import generate_completions
 from app.ai.prompt_builder import (
+    BLOCKED_GEMM_PROMPT_VERSION,
     DOT_PRODUCT_PROMPT_VERSION,
+    FINITE_DIFFERENCE_PROMPT_VERSION,
+    FIR_CONVOLUTION_PROMPT_VERSION,
     GENERATION_PROMPT_VERSION,
     LAYER_NORM_PROMPT_VERSION,
+    PREFIX_SCAN_PROMPT_VERSION,
+    TREE_REDUCTION_PROMPT_VERSION,
+    blocked_gemm_generation_messages,
     candidate_generation_messages,
     dot_product_generation_messages,
+    finite_difference_generation_messages,
+    fir_convolution_generation_messages,
     layer_norm_generation_messages,
+    prefix_scan_generation_messages,
+    tree_reduction_generation_messages,
 )
 from app.ai.response_parser import (
     choice_text,
@@ -64,6 +74,48 @@ def generate_candidates(
     elif operator == "layer-normalization":
         prompt_version = LAYER_NORM_PROMPT_VERSION
         messages = layer_norm_generation_messages(
+            source=request.source_code,
+            instructions=request.instructions,
+            rows=rows,
+            dtype=dtype,
+        )
+    elif operator == "blocked-gemm":
+        prompt_version = BLOCKED_GEMM_PROMPT_VERSION
+        messages = blocked_gemm_generation_messages(
+            source=request.source_code,
+            instructions=request.instructions,
+            rows=rows,
+            cols=cols,
+            inner_dim=inner_dim,
+            dtype=dtype,
+        )
+    elif operator == "tree-reduction":
+        prompt_version = TREE_REDUCTION_PROMPT_VERSION
+        messages = tree_reduction_generation_messages(
+            source=request.source_code,
+            instructions=request.instructions,
+            rows=rows,
+            dtype=dtype,
+        )
+    elif operator == "prefix-scan":
+        prompt_version = PREFIX_SCAN_PROMPT_VERSION
+        messages = prefix_scan_generation_messages(
+            source=request.source_code,
+            instructions=request.instructions,
+            rows=rows,
+            dtype=dtype,
+        )
+    elif operator == "fir-convolution":
+        prompt_version = FIR_CONVOLUTION_PROMPT_VERSION
+        messages = fir_convolution_generation_messages(
+            source=request.source_code,
+            instructions=request.instructions,
+            rows=rows,
+            dtype=dtype,
+        )
+    elif operator == "finite-difference":
+        prompt_version = FINITE_DIFFERENCE_PROMPT_VERSION
+        messages = finite_difference_generation_messages(
             source=request.source_code,
             instructions=request.instructions,
             rows=rows,
@@ -128,6 +180,19 @@ def generate_candidates(
             completion_tokens = record.completion_tokens if idx == 0 and len(record.choices) == 1 else None
             try:
                 raw_text = choice_text(choice)
+                if not raw_text.strip():
+                    finish_reason = choice.get("finish_reason") if isinstance(choice, dict) else None
+                    msg = choice.get("message") if isinstance(choice, dict) else None
+                    has_reasoning = isinstance(msg, dict) and bool(msg.get("reasoning_content"))
+                    if finish_reason == "length" and has_reasoning:
+                        raise ValueError(
+                            f"Completion truncated (finish_reason='length') after exhausting max_tokens={request.max_tokens} "
+                            "on reasoning_content; no text output returned."
+                        )
+                    if finish_reason == "length":
+                        raise ValueError(
+                            f"Completion truncated (finish_reason='length', max_tokens={request.max_tokens}) with empty content."
+                        )
                 source_code, strategy = extract_candidate_payload(raw_text)
             except Exception as exc:
                 candidates.append(

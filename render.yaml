@@ -32,6 +32,11 @@ services:
         value: "false"
       - key: RQ_QUEUE_NAME
         value: operatorlab
+      # Landlock + child seccomp + UID/GID drop is probed in this container at
+      # startup and per workload. No namespace, SYS_ADMIN, or unconfined seccomp
+      # permission is required; an unavailable kernel primitive fails closed.
+      - key: SANDBOX_OS_ISOLATION
+        value: required
       # This public demo account is isolated from private user accounts. Its
       # password is already part of the demo sign-in flow in the frontend.
       - key: SEED_USER_PASSWORD

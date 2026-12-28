@@ -52,4 +52,5 @@ services:
       JWT_SECRET: ${JWT_SECRET:-local-dev-secret-change-me}
       RQ_ASYNC: "true"
       AGNES_API_KEY: ${AGNES_API_KEY:-}
-    command: ["rq", "worker", "operatorlab", "--url", "redis://redis:6379/0"]
+      SANDBOX_OS_ISOLATION: ${SANDBOX_OS_ISOLATION:-required}
+    command: ["python", "-m", "app.workers.start"]

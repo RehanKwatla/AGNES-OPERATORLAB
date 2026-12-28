@@ -87,10 +87,29 @@ def health(db: Session = Depends(db_session)) -> dict:
         Redis.from_url(settings.redis_url).ping()
     except Exception as exc:
         raise AppError(503, "unavailable", "Database or Redis is unavailable.") from exc
+    from app.engine.sandbox import sandbox_capabilities
+
+    caps = sandbox_capabilities()
     return {
         "status": "ok",
         "agnes_configured": bool(settings.agnes_api_key.strip()),
         "rq_async": settings.rq_async,
+        "sandbox_backend": caps["backend"],
+        "sandbox_os_isolation_policy": caps["policy"],
+        "sandbox_profile": caps["backend"],
+        "sandbox_candidate_uid": caps["candidate_uid"],
+        "sandbox_candidate_capabilities": caps["candidate_capabilities"],
+        "sandbox_landlock_available": caps["landlock_available"],
+        "sandbox_seccomp_library_available": caps["seccomp_library_available"],
+        "sandbox_seccomp_policy": caps["seccomp_filter"],
+        "sandbox_cgroup_v2_available": caps["cgroup_v2_available"],
+        "sandbox_cgroup_v2_writable": caps["cgroup_v2_writable"],
+        "sandbox_cgroup_v2_controllers": caps["cgroup_v2_controllers"],
+        "sandbox_cgroup_v2_per_job_enforcement_available": caps["cgroup_v2_per_job_enforcement_available"],
+        "sandbox_cgroup_v2_per_job_enforcement_reason": caps["cgroup_v2_per_job_enforcement_reason"],
+        "sandbox_verification": caps["verification"],
+        "sandbox_execution_available": caps["execution_available"],
+        "sandbox_service_role": caps["role"],
     }
 
 
