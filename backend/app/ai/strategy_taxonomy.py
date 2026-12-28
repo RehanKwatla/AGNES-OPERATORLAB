@@ -21,6 +21,26 @@ StrategyCategory = Literal[
     "ln_fused_single_pass",
     "ln_float64_accumulation",
     "ln_scalar_loops",
+    "gemm_blas_dispatch",
+    "gemm_ikj_loop",
+    "gemm_blocked_tiling",
+    "gemm_memory_locality",
+    "gemm_reduced_allocations",
+    "gemm_hybrid_or_custom",
+    "reduction_numpy_sum",
+    "reduction_pairwise_tree",
+    "reduction_compensated",
+    "reduction_scalar_loop",
+    "scan_numpy_cumsum",
+    "scan_blocked",
+    "scan_scalar_loop",
+    "fir_numpy_convolve",
+    "fir_fft_overlap",
+    "fir_vectorized_window",
+    "fir_scalar_loop",
+    "fd_vectorized_slice",
+    "fd_preallocated",
+    "fd_scalar_loop",
     "hybrid_or_custom",
 ]
 
@@ -109,6 +129,106 @@ STRATEGY_TAXONOMY: dict[StrategyCategory, dict[str, str]] = {
         "name": "Scalar Python Loop Normalization",
         "description": "Explicit Python loops computing mean, variance, and normalized output.",
         "trade_offs": "Zero NumPy temp arrays, but high Python interpreter overhead.",
+    },
+    "gemm_blas_dispatch": {
+        "name": "Compiled BLAS Dense GEMM",
+        "description": "Delegates dense GEMM directly to compiled NumPy/BLAS routines (`A @ B`, `np.matmul`, `np.dot`).",
+        "trade_offs": "Optimal SIMD/cache efficiency on CPU; minimal custom fusion inside Python.",
+    },
+    "gemm_ikj_loop": {
+        "name": "Cache-Aware i-k-j Loop Ordering",
+        "description": "Reorders nested loops to stream contiguous rows of B during accumulation.",
+        "trade_offs": "Improves spatial locality conceptually, though Python loop overhead can dominate.",
+    },
+    "gemm_blocked_tiling": {
+        "name": "Tiled / Blocked Matrix Multiplication",
+        "description": "Partitions rows, columns, and inner dimension into fixed-size cache tiles.",
+        "trade_offs": "Improves L1/L2 reuse on large workloads; loop bookkeeping overhead on small matrices.",
+    },
+    "gemm_memory_locality": {
+        "name": "Memory-Locality Optimized GEMM",
+        "description": "Ensures contiguous memory layout (`ascontiguousarray`, transpose, copy) before multiply.",
+        "trade_offs": "Reduces strided cache misses at the cost of a potential layout copy.",
+    },
+    "gemm_reduced_allocations": {
+        "name": "Reduced Intermediate Allocations",
+        "description": "Preallocates output buffer (`np.empty`/`np.zeros`/`out=`) to avoid temporary copies.",
+        "trade_offs": "Lowers peak memory usage; requires careful shape/dtype matching.",
+    },
+    "gemm_hybrid_or_custom": {
+        "name": "Hybrid / Custom GEMM Strategy",
+        "description": "Dispatches across multiple strategies (e.g., by matrix dimensions) or custom logic.",
+        "trade_offs": "Requires verification and benchmarking across target input sizes.",
+    },
+    "reduction_numpy_sum": {
+        "name": "Compiled NumPy Sum Reduction",
+        "description": "Delegates reduction to `np.sum` or `np.add.reduce`.",
+        "trade_offs": "Fast SIMD reduction; limited customization.",
+    },
+    "reduction_pairwise_tree": {
+        "name": "Pairwise / Tree Reduction",
+        "description": "Combines elements hierarchically to improve numerical accuracy and parallelism.",
+        "trade_offs": "Lower rounding error than naive sequential sum; overhead in Python.",
+    },
+    "reduction_compensated": {
+        "name": "Compensated Summation",
+        "description": "Uses Kahan/Neumaier compensation to reduce floating-point drift.",
+        "trade_offs": "Higher accuracy at extra arithmetic cost.",
+    },
+    "reduction_scalar_loop": {
+        "name": "Scalar Loop Reduction",
+        "description": "Explicit Python loop accumulating elements sequentially.",
+        "trade_offs": "Zero temporary arrays, slower due to interpreter overhead.",
+    },
+    "scan_numpy_cumsum": {
+        "name": "Compiled NumPy Cumulative Sum",
+        "description": "Delegates scan to `np.cumsum` or `np.add.accumulate`.",
+        "trade_offs": "Fast vectorized execution; minimal fusion flexibility.",
+    },
+    "scan_blocked": {
+        "name": "Blocked / Chunked Prefix Scan",
+        "description": "Processes scan in cache-friendly chunks with running offset propagation.",
+        "trade_offs": "Better locality conceptually; extra bookkeeping on small arrays.",
+    },
+    "scan_scalar_loop": {
+        "name": "Scalar Loop Prefix Scan",
+        "description": "Sequential Python loop writing prefix sums into preallocated output.",
+        "trade_offs": "Transparent and low temp memory, slower in Python.",
+    },
+    "fir_numpy_convolve": {
+        "name": "Compiled NumPy Convolution",
+        "description": "Delegates 1D FIR filtering to `np.convolve(..., mode='same')`.",
+        "trade_offs": "Exact mode='same' centering and fast C implementation.",
+    },
+    "fir_fft_overlap": {
+        "name": "FFT-Based Convolution",
+        "description": "Computes convolution in the frequency domain via `np.fft`.",
+        "trade_offs": "Faster for very large kernels; FFT overhead and small rounding error for short taps.",
+    },
+    "fir_vectorized_window": {
+        "name": "Vectorized Window / Dot Convolution",
+        "description": "Uses sliding-window views or reversed-kernel dot products.",
+        "trade_offs": "Good balance for medium filters; watch boundary padding.",
+    },
+    "fir_scalar_loop": {
+        "name": "Scalar Loop FIR Filter",
+        "description": "Explicit nested Python loops computing mode='same' taps.",
+        "trade_offs": "Matches baseline; slow due to Python nested loops.",
+    },
+    "fd_vectorized_slice": {
+        "name": "Vectorized Slice Central Difference",
+        "description": "Computes `(values[2:] - values[:-2]) * 0.5` using NumPy slicing.",
+        "trade_offs": "Very fast and concise; creates temporary difference buffer.",
+    },
+    "fd_preallocated": {
+        "name": "Preallocated Output Buffer Stencil",
+        "description": "Uses `np.empty` / `out=` to reduce intermediate allocations.",
+        "trade_offs": "Lower peak memory; slightly more verbose.",
+    },
+    "fd_scalar_loop": {
+        "name": "Scalar Loop Finite Difference",
+        "description": "Explicit Python loop computing central differences elementwise.",
+        "trade_offs": "Zero temp arrays; slow interpreter overhead.",
     },
     "hybrid_or_custom": {
         "name": "Hybrid / Custom Strategy",
@@ -272,6 +392,120 @@ def classify_candidate_strategy(
             ast_signals=signals or ["no_specific_signals"],
             claimed_note=claimed_note,
             claim_matches_ast=claim_matches,
+        )
+
+    if operator_code == "blocked-gemm":
+        id_str = " ".join(names).lower()
+        if any(k in id_str for k in ("block", "tile", "chunk")):
+            category = "gemm_blocked_tiling"
+            signals.append("blocking_identifiers")
+        elif "ascontiguousarray" in attrs or "copy" in attrs:
+            category = "gemm_memory_locality"
+            signals.append("contiguous_layout_call")
+        elif (has_matmul or "matmul" in attrs or "dot" in attrs) and loop_depth == 0:
+            category = "gemm_blas_dispatch"
+        elif loop_depth >= 2 and ("empty" in attrs or "zeros" in attrs):
+            category = "gemm_ikj_loop"
+            signals.append(f"loop_depth_{loop_depth}")
+        elif "empty" in attrs or "zeros" in attrs:
+            category = "gemm_reduced_allocations"
+        else:
+            category = "gemm_hybrid_or_custom"
+        meta = STRATEGY_TAXONOMY[category]
+        return StrategyClassification(
+            category=category,
+            name=meta["name"],
+            description=meta["description"],
+            trade_offs=meta["trade_offs"],
+            ast_signals=signals or ["no_specific_signals"],
+            claimed_note=claimed_note,
+            claim_matches_ast=None if not claimed_note else True,
+        )
+
+    if operator_code == "tree-reduction":
+        id_str = " ".join(names).lower()
+        if any(k in id_str for k in ("kahan", "neumaier", "compens")):
+            category = "reduction_compensated"
+        elif any(k in id_str for k in ("pair", "tree", "split", "half")):
+            category = "reduction_pairwise_tree"
+        elif ("sum" in attrs or "reduce" in attrs) and loop_depth == 0:
+            category = "reduction_numpy_sum"
+        elif loop_depth >= 1:
+            category = "reduction_scalar_loop"
+        else:
+            category = "hybrid_or_custom"
+        meta = STRATEGY_TAXONOMY[category]
+        return StrategyClassification(
+            category=category,
+            name=meta["name"],
+            description=meta["description"],
+            trade_offs=meta["trade_offs"],
+            ast_signals=signals or ["no_specific_signals"],
+            claimed_note=claimed_note,
+            claim_matches_ast=None if not claimed_note else True,
+        )
+
+    if operator_code == "prefix-scan":
+        id_str = " ".join(names).lower()
+        if ("cumsum" in attrs or "accumulate" in attrs) and loop_depth == 0:
+            category = "scan_numpy_cumsum"
+        elif any(k in id_str for k in ("block", "chunk", "tile")):
+            category = "scan_blocked"
+        elif loop_depth >= 1:
+            category = "scan_scalar_loop"
+        else:
+            category = "hybrid_or_custom"
+        meta = STRATEGY_TAXONOMY[category]
+        return StrategyClassification(
+            category=category,
+            name=meta["name"],
+            description=meta["description"],
+            trade_offs=meta["trade_offs"],
+            ast_signals=signals or ["no_specific_signals"],
+            claimed_note=claimed_note,
+            claim_matches_ast=None if not claimed_note else True,
+        )
+
+    if operator_code == "fir-convolution":
+        if "convolve" in attrs and loop_depth == 0:
+            category = "fir_numpy_convolve"
+        elif "fft" in attrs or "rfft" in attrs:
+            category = "fir_fft_overlap"
+        elif loop_depth >= 2:
+            category = "fir_scalar_loop"
+        elif "sliding_window_view" in attrs or "dot" in attrs:
+            category = "fir_vectorized_window"
+        else:
+            category = "hybrid_or_custom"
+        meta = STRATEGY_TAXONOMY[category]
+        return StrategyClassification(
+            category=category,
+            name=meta["name"],
+            description=meta["description"],
+            trade_offs=meta["trade_offs"],
+            ast_signals=signals or ["no_specific_signals"],
+            claimed_note=claimed_note,
+            claim_matches_ast=None if not claimed_note else True,
+        )
+
+    if operator_code == "finite-difference":
+        if loop_depth >= 1:
+            category = "fd_scalar_loop"
+        elif "empty" in attrs or "subtract" in attrs:
+            category = "fd_preallocated"
+        elif loop_depth == 0:
+            category = "fd_vectorized_slice"
+        else:
+            category = "hybrid_or_custom"
+        meta = STRATEGY_TAXONOMY[category]
+        return StrategyClassification(
+            category=category,
+            name=meta["name"],
+            description=meta["description"],
+            trade_offs=meta["trade_offs"],
+            ast_signals=signals or ["no_specific_signals"],
+            claimed_note=claimed_note,
+            claim_matches_ast=None if not claimed_note else True,
         )
 
     if (has_matmul or "dot" in attrs) and loop_depth == 0:

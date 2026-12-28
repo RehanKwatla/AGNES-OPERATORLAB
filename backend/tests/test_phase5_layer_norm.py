@@ -27,10 +27,11 @@ LN_BASELINE = (
 
 
 def test_capability_registry_enables_layer_norm_keeps_blocked_gemm_disabled():
-    assert generation_supported_operators() == {"sparse-gemm", "dot-product", "layer-normalization"}
+    assert {"sparse-gemm", "dot-product", "layer-normalization", "blocked-gemm"}.issubset(generation_supported_operators())
+    assert "radix-4-fft" not in generation_supported_operators()
     assert get_capability("layer-normalization").entry_point == "layer_norm"
     assert get_capability("layer-normalization").requires_density is False
-    assert get_capability("blocked-gemm").candidate_generation_supported is False
+    assert get_capability("blocked-gemm").candidate_generation_supported is True
 
 
 def test_layer_norm_strategy_classification_and_mismatch():

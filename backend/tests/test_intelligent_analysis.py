@@ -33,7 +33,7 @@ def test_static_analyzer_detects_all_four_executable_operators():
     dense = analyze_code_static("def dense_gemm(A, B):\n    return A @ B\n")
     assert dense.operator_code == "blocked-gemm"
     assert dense.executable is True
-    assert dense.candidate_generation_supported is False
+    assert dense.candidate_generation_supported is True
     assert any(s.category == "blocking_tiling" for s in dense.recommended_strategies)
 
     dot = analyze_code_static("import numpy as np\ndef dot_product(a, b):\n    return np.dot(a, b)\n")

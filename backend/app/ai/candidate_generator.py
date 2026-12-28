@@ -6,12 +6,22 @@ import httpx
 
 from app.ai.agnes_client import generate_completions
 from app.ai.prompt_builder import (
+    BLOCKED_GEMM_PROMPT_VERSION,
     DOT_PRODUCT_PROMPT_VERSION,
+    FINITE_DIFFERENCE_PROMPT_VERSION,
+    FIR_CONVOLUTION_PROMPT_VERSION,
     GENERATION_PROMPT_VERSION,
     LAYER_NORM_PROMPT_VERSION,
+    PREFIX_SCAN_PROMPT_VERSION,
+    TREE_REDUCTION_PROMPT_VERSION,
+    blocked_gemm_generation_messages,
     candidate_generation_messages,
     dot_product_generation_messages,
+    finite_difference_generation_messages,
+    fir_convolution_generation_messages,
     layer_norm_generation_messages,
+    prefix_scan_generation_messages,
+    tree_reduction_generation_messages,
 )
 from app.ai.response_parser import (
     choice_text,
@@ -64,6 +74,48 @@ def generate_candidates(
     elif operator == "layer-normalization":
         prompt_version = LAYER_NORM_PROMPT_VERSION
         messages = layer_norm_generation_messages(
+            source=request.source_code,
+            instructions=request.instructions,
+            rows=rows,
+            dtype=dtype,
+        )
+    elif operator == "blocked-gemm":
+        prompt_version = BLOCKED_GEMM_PROMPT_VERSION
+        messages = blocked_gemm_generation_messages(
+            source=request.source_code,
+            instructions=request.instructions,
+            rows=rows,
+            cols=cols,
+            inner_dim=inner_dim,
+            dtype=dtype,
+        )
+    elif operator == "tree-reduction":
+        prompt_version = TREE_REDUCTION_PROMPT_VERSION
+        messages = tree_reduction_generation_messages(
+            source=request.source_code,
+            instructions=request.instructions,
+            rows=rows,
+            dtype=dtype,
+        )
+    elif operator == "prefix-scan":
+        prompt_version = PREFIX_SCAN_PROMPT_VERSION
+        messages = prefix_scan_generation_messages(
+            source=request.source_code,
+            instructions=request.instructions,
+            rows=rows,
+            dtype=dtype,
+        )
+    elif operator == "fir-convolution":
+        prompt_version = FIR_CONVOLUTION_PROMPT_VERSION
+        messages = fir_convolution_generation_messages(
+            source=request.source_code,
+            instructions=request.instructions,
+            rows=rows,
+            dtype=dtype,
+        )
+    elif operator == "finite-difference":
+        prompt_version = FINITE_DIFFERENCE_PROMPT_VERSION
+        messages = finite_difference_generation_messages(
             source=request.source_code,
             instructions=request.instructions,
             rows=rows,

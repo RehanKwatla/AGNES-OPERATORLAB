@@ -26,7 +26,7 @@ def test_operator_capability_registry():
     assert get_capability("dot-product").entry_point == "dot_product"
     assert get_capability("dot-product").requires_density is False
     assert get_capability("sparse-gemm").requires_density is True
-    assert get_capability("blocked-gemm").candidate_generation_supported is False
+    assert get_capability("blocked-gemm").candidate_generation_supported is True
 
 
 def test_dot_product_strategy_classification_and_mismatch():

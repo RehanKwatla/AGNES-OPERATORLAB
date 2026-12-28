@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass, field
 
 import httpx
@@ -42,9 +43,19 @@ def validate_sampling_params(
     max_tokens: int,
     n: int,
 ) -> None:
-    if isinstance(temperature, bool) or not (MIN_TEMPERATURE <= float(temperature) <= MAX_TEMPERATURE):
+    if (
+        isinstance(temperature, bool)
+        or not isinstance(temperature, (int, float))
+        or not math.isfinite(float(temperature))
+        or not (MIN_TEMPERATURE <= float(temperature) <= MAX_TEMPERATURE)
+    ):
         raise AppError(422, "invalid_sampling_params", f"temperature must be between {MIN_TEMPERATURE} and {MAX_TEMPERATURE}.")
-    if isinstance(top_p, bool) or not (MIN_TOP_P < float(top_p) <= MAX_TOP_P):
+    if (
+        isinstance(top_p, bool)
+        or not isinstance(top_p, (int, float))
+        or not math.isfinite(float(top_p))
+        or not (MIN_TOP_P < float(top_p) <= MAX_TOP_P)
+    ):
         raise AppError(422, "invalid_sampling_params", f"top_p must be in ({MIN_TOP_P}, {MAX_TOP_P}].")
     if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or not (MIN_MAX_TOKENS <= max_tokens <= MAX_MAX_TOKENS):
         raise AppError(422, "invalid_sampling_params", f"max_tokens must be an integer between {MIN_MAX_TOKENS} and {MAX_MAX_TOKENS}.")
@@ -189,10 +200,10 @@ def generate_completions(
                 records=[ProviderCompletionRecord(resp_id, model, choices[:n], pt, ct, retries)],
                 fallback_used=False,
             )
-        # Provider accepted request without error, but returned fewer than `n` choices (e.g. ignored `n`).
-        if len(choices) == 1:
+        # Provider accepted request without error, but returned fewer than `n` choices (e.g. ignored or capped `n`).
+        if 0 < len(choices) < n:
             records = [ProviderCompletionRecord(resp_id, model, choices, pt, ct, retries)]
-            remaining = n - 1
+            remaining = n - len(choices)
             for _ in range(remaining):
                 try:
                     fb_body, fb_retries = _post_chat_completion(base_payload, transport=transport)
