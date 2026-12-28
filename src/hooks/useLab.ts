@@ -200,7 +200,8 @@ export function useLab(notify: (message: string) => void) {
       })
       .catch(cause => {
         if (!active) return
-        setOperators([])
+        // DEF-P2-007: preserve demo fallback catalogue if the offline API request resolves after demo refresh().
+        setOperators(prev => (sessionStorage.getItem(TOKEN_KEY) === DEMO_TOKEN && prev.length > 0 ? prev : []))
         setOperatorsError(cause instanceof Error ? cause.message : 'Could not load the backend operator catalogue.')
       })
       .finally(() => {

@@ -89,6 +89,7 @@ export type RunResults = {
     candidate_peak_tracemalloc_bytes: number
     measurement_verified?: boolean | null
     measurement_method?: string | null
+    measurement_status?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
     measurement_trust_state?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
   } | null
 }
@@ -146,6 +147,7 @@ export type CandidateEvaluation = {
   execution_environment: Record<string, unknown> | null
   measurement_verified?: boolean | null
   measurement_method?: string | null
+  measurement_status?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
   measurement_trust_state?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
 }
 export type CandidateSummary = {
