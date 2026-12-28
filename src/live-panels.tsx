@@ -221,6 +221,7 @@ export function LiveDashboard({ lab, go }: { lab: Lab; go: Go }) {
 export function LiveProjects({ lab, go, onOpenProject }: { lab: Lab; go: Go; onOpenProject: (id: string) => void }) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const [createAttempted, setCreateAttempted] = useState(false)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<'All' | 'active' | 'archived'>('All')
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -252,22 +253,31 @@ export function LiveProjects({ lab, go, onOpenProject }: { lab: Lab; go: Go; onO
       </div>
     </div>
 
-    <form className="panel" style={{ marginBottom: 16 }} onSubmit={event => {
+    <form className="panel" style={{ marginBottom: 16 }} onSubmit={async event => {
       event.preventDefault()
-      if (!name.trim()) return
-      void lab.createProject(name.trim(), description.trim()).then(ok => { if (ok) { setName(''); setDescription('') } })
+      if (!name.trim() || lab.busy) return
+      setCreateAttempted(true)
+      const created = await lab.createProject(name.trim(), description.trim())
+      if (created) {
+        setName('')
+        setDescription('')
+        setSearch('')
+        setFilter('All')
+        setCreateAttempted(false)
+      }
     }}>
       <div className="section-kicker">NEW PROJECT</div>
       <div className="settings-form-grid" style={{ marginTop: 10 }}>
         <div>
           <label className="field-label" htmlFor="live-project">Project name</label>
-          <input id="live-project" className="text-field" placeholder="e.g. Sparse Linear Algebra" value={name} onChange={event => setName(event.target.value)}/>
+          <input id="live-project" className="text-field" placeholder="e.g. Sparse Linear Algebra" maxLength={120} value={name} onChange={event => setName(event.target.value)}/>
         </div>
         <div>
           <label className="field-label" htmlFor="live-project-description">Description</label>
-          <input id="live-project-description" className="text-field" placeholder="Optional workload summary" value={description} onChange={event => setDescription(event.target.value)}/>
+          <input id="live-project-description" className="text-field" placeholder="Optional workload summary" maxLength={4000} value={description} onChange={event => setDescription(event.target.value)}/>
         </div>
       </div>
+      {createAttempted && lab.error && <p role="alert" className="field-hint">{lab.error}</p>}
       <button className="button button-primary" type="submit" disabled={lab.busy || !name.trim()} style={{ marginTop: 12 }}><Plus size={15}/> Create project</button>
     </form>
 

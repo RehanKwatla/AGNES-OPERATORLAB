@@ -4,6 +4,25 @@ import { ApiError, api, type ActivityItem, type Analysis, type CompareRunsRespon
 const TOKEN_KEY = 'operatorlab-token'
 const EXPERIMENT_KEY = 'operatorlab-experiment'
 const DEMO_TOKEN = 'demo-session'
+const DEMO_PROJECTS_KEY = 'operatorlab-demo-projects'
+
+function readDemoProjects(): Project[] {
+  try {
+    const stored: unknown = JSON.parse(sessionStorage.getItem(DEMO_PROJECTS_KEY) ?? 'null')
+    if (Array.isArray(stored) && stored.every(project =>
+      project && typeof project.id === 'string' && typeof project.name === 'string' &&
+      typeof project.description === 'string' && typeof project.status === 'string'
+    )) return stored as Project[]
+  } catch {
+    // An invalid local demo cache can be replaced with the seed project.
+  }
+  return [createDemoState().project]
+}
+
+function saveDemoProjects(projects: Project[]): Project[] {
+  sessionStorage.setItem(DEMO_PROJECTS_KEY, JSON.stringify(projects))
+  return projects
+}
 
 const DEMO_OPERATORS: Operator[] = [
   { id: 'op-sparse-gemm', code: 'sparse-gemm', name: 'Sparse GEMM', category: 'Matrix', summary: 'Sparse matrix multiplication · CSR', tag: 'SPARSE · CSR', symbol: '▤', executable: true },
@@ -117,7 +136,7 @@ export function useLab(notify: (message: string) => void) {
     if (!token) return
     if (token === DEMO_TOKEN) {
       const demo = createDemoState()
-      setProjects([demo.project])
+      setProjects(readDemoProjects())
       setOperators(prev => (prev.length > 0 ? prev : DEMO_OPERATORS))
       setHistory(demo.history)
       setActivity(demo.activity)
@@ -294,23 +313,26 @@ export function useLab(notify: (message: string) => void) {
       remember(result.access_token, result.user.display_name)
       notify('Account created')
     }),
-    logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); setToken(null); setProjects([]); setHistory([]); setActivity([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setReviewState({ source_id: '', decision: 'awaiting', reviewer: null }); setRun(null) },
+    logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); sessionStorage.removeItem(DEMO_PROJECTS_KEY); setToken(null); setProjects([]); setHistory([]); setActivity([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setReviewState({ source_id: '', decision: 'awaiting', reviewer: null }); setRun(null) },
     createProject: (name: string, description: string) => guard(async () => {
-      if (!token) return
+      if (!token) throw new Error('Sign in to create a project.')
       if (token === DEMO_TOKEN) {
         const created: Project = { id: `demo-proj-${Date.now()}`, name, description, status: 'active', experiment_count: 0, last_run_at: null }
-        setProjects(prev => [created, ...prev])
+        setProjects(prev => saveDemoProjects([created, ...prev]))
         notify('Project created (demo)')
         return
       }
       const created = await api.createProject(token, name, description)
       setProjects(prev => [created, ...prev.filter(project => project.id !== created.id)])
       notify('Project created')
+      // Activity is independent of project creation. A failed refresh must not
+      // make a committed project appear to have failed.
+      void api.activity(token).then(page => setActivity(page.items)).catch(() => {})
     }),
     updateProject: (projectId: string, body: { name?: string; description?: string; status?: 'active' | 'archived' }) => guard(async () => {
       if (!token) return
       if (token === DEMO_TOKEN) {
-        setProjects(prev => prev.map(p => (p.id === projectId ? { ...p, ...body } : p)))
+        setProjects(prev => saveDemoProjects(prev.map(p => (p.id === projectId ? { ...p, ...body } : p))))
         notify('Project updated (demo)')
         return
       }
@@ -321,7 +343,7 @@ export function useLab(notify: (message: string) => void) {
     deleteProject: (projectId: string) => guard(async () => {
       if (!token) return
       if (token === DEMO_TOKEN) {
-        setProjects(prev => prev.filter(p => p.id !== projectId))
+        setProjects(prev => saveDemoProjects(prev.filter(p => p.id !== projectId)))
         if (experiment?.project_id === projectId) {
           setExperiment(null)
           setAnalysis(null)
