@@ -5,6 +5,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from mcp.server.transport_security import TransportSecuritySettings
+
 from app.api.router import router
 from app.config import get_settings
 from app.core.errors import AppError
@@ -87,7 +89,38 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 app.include_router(router)
-app.mount("/mcp", _MCPAuthMiddleware(mcp.streamable_http_app(streamable_http_path="/")))
+def _mcp_transport_security() -> TransportSecuritySettings:
+    import os
+
+    extra_hosts = [h.strip() for h in os.environ.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    allowed_hosts = [
+        "127.0.0.1:*",
+        "localhost:*",
+        "agnes-operatorlab-api.onrender.com",
+        "agnes-operatorlab-api.onrender.com:*",
+        *extra_hosts,
+    ]
+    allowed_origins = [
+        "http://127.0.0.1:*",
+        "http://localhost:*",
+        *settings.cors_origin_list,
+    ]
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=allowed_hosts,
+        allowed_origins=allowed_origins,
+    )
+
+
+app.mount(
+    "/mcp",
+    _MCPAuthMiddleware(
+        mcp.streamable_http_app(
+            streamable_http_path="/",
+            transport_security=_mcp_transport_security(),
+        )
+    ),
+)
 
 
 @app.exception_handler(AppError)
