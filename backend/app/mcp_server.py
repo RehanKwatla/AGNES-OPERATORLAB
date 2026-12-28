@@ -387,40 +387,58 @@ def submit_candidate(
 
 
 @mcp.tool(
-    title="Review a candidate kernel (human-in-the-loop)",
+    title="Request or check human candidate review",
     description=(
-        "Record a human review decision ('approved' or 'rejected') on a candidate source_id. "
-        "IMPORTANT: AI agents MUST present the candidate diff to the user and obtain explicit confirmation before setting human_confirmed=True."
+        "Check out-of-band human approval status ('status' or 'request_approval') or reject ('rejected') a candidate source_id. "
+        "MCP agents CANNOT manufacture human approval: the authenticated user must approve the candidate in the "
+        "OperatorLab Web UI or VS Code extension before decision='approved' / status reports approval_valid=True."
     ),
 )
 def review_candidate(
     source_id: str,
-    decision: str,
+    decision: str = "status",
     human_confirmed: bool = False,
     note: str = "",
     token: str = "",
 ) -> CallToolResult:
     normalized = decision.strip().lower()
-    if normalized not in ("approved", "rejected"):
-        return _tool_result({"error": "decision must be 'approved' or 'rejected'."}, is_error=True)
-    if normalized == "approved" and not human_confirmed:
+    if normalized not in ("status", "request_approval", "approved", "rejected"):
         return _tool_result(
-            {
-                "error": (
-                    "Human confirmation required: present the candidate changes to the user and only call "
-                    "review_candidate(..., decision='approved', human_confirmed=True) after explicit user approval."
-                )
-            },
+            {"error": "decision must be 'status', 'request_approval', 'approved', or 'rejected'."},
             is_error=True,
         )
+    if normalized == "rejected":
+        try:
+            ok, payload = _http_call(
+                "POST",
+                f"/api/v1/sources/{source_id}/review",
+                token=token,
+                json_body={"decision": "rejected", "note": note},
+            )
+            return _tool_result(payload, is_error=not ok)
+        except (httpx.HTTPError, ValueError) as exc:
+            return _tool_result({"error": str(exc)}, is_error=True)
+
+    # For 'status', 'request_approval', or 'approved': always query real out-of-band human approval state.
+    # Never allow an MCP agent to self-approve via POST /sources/{id}/review.
     try:
-        ok, payload = _http_call(
-            "POST",
-            f"/api/v1/sources/{source_id}/review",
-            token=token,
-            json_body={"decision": normalized, "note": note},
-        )
-        return _tool_result(payload, is_error=not ok)
+        ok, payload = _http_call("GET", f"/api/v1/sources/{source_id}/review", token=token)
+        if not ok:
+            return _tool_result(payload, is_error=True)
+        approval_valid = bool(isinstance(payload, dict) and payload.get("approval_valid"))
+        exp_id = payload.get("experiment_id") if isinstance(payload, dict) else None
+        sha = payload.get("candidate_sha256") if isinstance(payload, dict) else None
+        result_payload = {
+            **(payload if isinstance(payload, dict) else {}),
+            "approval_status": "approved" if approval_valid else "awaiting_human_approval",
+            "self_approval_blocked": True,
+            "human_action_required": None if approval_valid else (
+                f"Ask the authenticated user to review and approve candidate {source_id} (sha256={sha}) "
+                f"for experiment {exp_id} in the OperatorLab Web UI or VS Code extension, then call "
+                f"review_candidate(source_id='{source_id}', decision='status')."
+            ),
+        }
+        return _tool_result(result_payload, is_error=(normalized == "approved" and not approval_valid))
     except (httpx.HTTPError, ValueError) as exc:
         return _tool_result({"error": str(exc)}, is_error=True)
 

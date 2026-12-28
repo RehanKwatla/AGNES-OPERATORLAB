@@ -220,10 +220,21 @@ def test_mcp_workflow_tools_and_human_approval_gate(monkeypatch):
     }
     assert required.issubset(names), f"Missing tools: {required - names}"
 
-    # Human confirmation invariant: approving without human_confirmed=True must fail
-    blocked = mcp_server.review_candidate("src-1", "approved", human_confirmed=False, token="tok")
+    # Human confirmation invariant: self-approval MUST be blocked if backend has no out-of-band human approval
+    def fake_unapproved(method, url, **kwargs):
+        if url.endswith("/api/v1/sources/src-1/review") and method == "GET":
+            return httpx.Response(200, json={"source_id": "src-1", "experiment_id": "exp-1", "decision": "pending", "approval_valid": False, "candidate_sha256": "abc"})
+        return httpx.Response(404, json={"error": "unexpected"})
+
+    monkeypatch.setattr(httpx, "request", fake_unapproved)
+    blocked = mcp_server.review_candidate("src-1", "approved", human_confirmed=True, token="tok")
     assert blocked.is_error is True
-    assert "human confirmation required" in blocked.structured_content["error"].lower()
+    assert blocked.structured_content["approval_status"] == "awaiting_human_approval"
+    assert blocked.structured_content["self_approval_blocked"] is True
+
+    req_stat = mcp_server.review_candidate("src-1", "request_approval", token="tok")
+    assert req_stat.is_error is False
+    assert req_stat.structured_content["approval_status"] == "awaiting_human_approval"
 
     # Invalid decision rejected
     bad_dec = mcp_server.review_candidate("src-1", "maybe", human_confirmed=True, token="tok")
@@ -261,8 +272,8 @@ def test_mcp_workflow_tools_and_human_approval_gate(monkeypatch):
             return httpx.Response(200, json={"source_id": "src-2", "content": "def sparse_gemm(A, B): return A @ B"})
         if url.endswith("/api/v1/experiments/exp-1/candidate"):
             return httpx.Response(200, json={"id": "exp-1", "sources": []})
-        if url.endswith("/api/v1/sources/src-2/review"):
-            return httpx.Response(200, json={"source_id": "src-2", "decision": "approved"})
+        if url.endswith("/api/v1/sources/src-2/review") and method == "GET":
+            return httpx.Response(200, json={"source_id": "src-2", "experiment_id": "exp-1", "decision": "approved", "approval_valid": True, "candidate_sha256": "sha2"})
         if url.endswith("/api/v1/runs") and method == "POST":
             return httpx.Response(201, json={"id": "run-1", "status": "queued"})
         if url.endswith("/api/v1/runs/run-1/status"):
