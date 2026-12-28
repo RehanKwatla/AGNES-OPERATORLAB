@@ -339,3 +339,94 @@ def test_mcp_workflow_tools_and_human_approval_gate(monkeypatch):
     disc = mcp_server.check_backend()
     assert disc.is_error is True
     assert "connection refused" in disc.structured_content["error"].lower()
+
+
+def test_mcp_section3_tools_and_best_candidate_gate(monkeypatch):
+    import asyncio
+    import httpx
+    from app import mcp_server
+
+    tools = asyncio.run(mcp_server.mcp.list_tools())
+    names = {t.name for t in tools}
+    section3 = {
+        "list_operators",
+        "get_operator_details",
+        "analyze_code",
+        "generate_candidates",
+        "get_candidates",
+        "compare_candidates",
+        "request_approval",
+        "run_benchmark",
+        "verify_candidate",
+        "get_experiment_status",
+        "get_best_candidate",
+        "get_experiment_report",
+    }
+    assert section3.issubset(names), f"Missing Section 3 tools: {section3 - names}"
+    assert len(names) == 32
+
+    det = mcp_server.get_operator_details("sparse-gemm")
+    assert det.is_error is False
+    assert det.structured_content["entry_point"] == "sparse_gemm"
+    assert det.structured_content["executable"] is True
+
+    bad_det = mcp_server.get_operator_details("does-not-exist")
+    assert bad_det.is_error is True
+
+    def fake_request(method, url, **kwargs):
+        if url.endswith("/api/v1/candidates/batches/b-pass"):
+            return httpx.Response(
+                200,
+                json={
+                    "batch_id": "b-pass",
+                    "has_valid_winner": True,
+                    "winner_candidate_id": "c-1",
+                    "candidates": [
+                        {"candidate_id": "c-1", "evaluation": {"verification_status": "pass", "speedup": 12.5}},
+                        {"candidate_id": "c-2", "evaluation": {"verification_status": "fail", "speedup": None}},
+                    ],
+                },
+            )
+        if url.endswith("/api/v1/candidates/batches/b-fail"):
+            return httpx.Response(
+                200,
+                json={
+                    "batch_id": "b-fail",
+                    "has_valid_winner": True,
+                    "winner_candidate_id": "c-bad",
+                    "candidates": [
+                        {"candidate_id": "c-bad", "evaluation": {"verification_status": "fail", "speedup": 99.0}},
+                    ],
+                },
+            )
+        if url.endswith("/api/v1/runs/r-fail/results"):
+            return httpx.Response(
+                200,
+                json={
+                    "run": {"id": "r-fail", "status": "succeeded"},
+                    "verification": {"status": "fail", "max_abs_error": 4.2},
+                    "benchmark": {"speedup": 50.0},
+                },
+            )
+        return httpx.Response(200, json={"ok": True, "url": url})
+
+    monkeypatch.setattr(httpx, "request", fake_request)
+
+    best_ok = mcp_server.get_best_candidate("b-pass", token="tok")
+    assert best_ok.is_error is False
+    assert best_ok.structured_content["has_valid_winner"] is True
+    assert best_ok.structured_content["winner"]["candidate_id"] == "c-1"
+
+    # Even if upstream mistakenly marked a failing candidate as winner, MCP gates it out
+    best_bad = mcp_server.get_best_candidate("b-fail", token="tok")
+    assert best_bad.is_error is False
+    assert best_bad.structured_content["has_valid_winner"] is False
+    assert best_bad.structured_content["winner"] is None
+
+    ver = mcp_server.verify_candidate("r-fail", token="tok")
+    assert ver.is_error is False
+    assert ver.structured_content["passed"] is False
+
+    rep = mcp_server.get_experiment_report("r-fail", token="tok")
+    assert rep.is_error is False
+    assert rep.structured_content["benchmark"]["speedup"] is None
