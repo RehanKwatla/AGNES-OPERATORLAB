@@ -63,6 +63,23 @@ mission wrote no engine code.)
 **To resolve:** operator selects one provider and supplies the scoped credential +
 cost approval (see [security-contract-tests-and-status.md](file:///d:/codered/agent-work/trae/cycle4.5c/security-contract-tests-and-status.md) §D8).
 
+### Operator decision (recorded 2026-12-28)
+
+- **Provider approved by operator: E2B** (the recommended primary).
+- **Still blocked — exact remaining precondition:** the scoped **`E2B_API_KEY`** has not
+  been supplied. Re-checked this cycle: not in the environment, not in `d:\codered\.env`,
+  not referenced in `backend/.env.example`. Creating the E2B account and minting the key
+  requires the operator's signup and (per E2B) a possible **one-time $5 card verification**
+  — actions this agent cannot perform.
+- **Provider choice does not change any status:** `IsolationCapability` remains
+  **UNVERIFIED** and the AT-1…AT-10 battery remains **BLOCKED** until the key is provided
+  and the provider is actually provisioned and tested.
+
+**Exact next action for the operator:** provide the `E2B_API_KEY` (e.g. set it as a
+control-plane-only secret / env var) and confirm approval of the possible $5 verification.
+On receipt, provisioning + AT battery proceed per
+[provisioning-plan.md](file:///d:/codered/agent-work/trae/cycle4.5c/provisioning-plan.md) §4.
+
 ---
 
 ## Integrity statement
