@@ -203,7 +203,7 @@ export function useLab(notify: (message: string) => void) {
     } catch {
       sessionStorage.removeItem(EXPERIMENT_KEY)
     }
-  }, [token])
+  }, [token, usageWindow])
 
   useEffect(() => {
     let active = true
@@ -350,18 +350,19 @@ export function useLab(notify: (message: string) => void) {
   }, [token, suggestion?.source_id])
 
   // Restore last Nucleus Sampling batch for the active experiment across page refreshes (MSG-003).
+  const activeExperimentId = experiment?.id ?? null
   useEffect(() => {
     batchAbortRef.current?.abort()
     batchAbortRef.current = new AbortController()
     selectSeqRef.current += 1
-    if (!token || token === DEMO_TOKEN || !experiment) {
+    if (!token || token === DEMO_TOKEN || !activeExperimentId) {
       setCandidateBatch(null)
       setBatchIntelligence(null)
       setSelectedCandidate(null)
       setBatchError(null)
       return
     }
-    const savedBatchId = sessionStorage.getItem(`${BATCH_KEY_PREFIX}${experiment.id}`)
+    const savedBatchId = sessionStorage.getItem(`${BATCH_KEY_PREFIX}${activeExperimentId}`)
     if (!savedBatchId) {
       setCandidateBatch(null)
       setBatchIntelligence(null)
@@ -382,7 +383,7 @@ export function useLab(notify: (message: string) => void) {
       batchSeqRef.current += 1
       batchAbortRef.current?.abort()
     }
-  }, [token, experiment?.id, pollCandidateBatch])
+  }, [token, activeExperimentId, pollCandidateBatch])
 
   return {
     token, userId, isDemoMode: token === DEMO_TOKEN, settingsLoaded, justRegistered,

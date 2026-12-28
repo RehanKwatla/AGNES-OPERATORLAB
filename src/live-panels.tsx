@@ -223,7 +223,7 @@ export function LiveDashboard({ lab, go }: { lab: Lab; go: Go }) {
   </div>
 }
 
-export function LiveProjects({ lab, go, onOpenProject }: { lab: Lab; go: Go; onOpenProject: (id: string) => void }) {
+export function LiveProjects({ lab, go: _go, onOpenProject }: { lab: Lab; go: Go; onOpenProject: (id: string) => void }) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [createAttempted, setCreateAttempted] = useState(false)
@@ -884,9 +884,12 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>OPTIMIZE / EXECUTION MONITOR</div><h1>Run monitor</h1><p>{lab.busy ? 'Waiting for the backend worker.' : 'The status below is the stored run from the API.'}</p></div>
       <div className="heading-actions">
         {verificationStatus && <button className="button button-secondary" onClick={() => go('Verification Center')}><ShieldCheck size={15}/> View verification</button>}
-        {lab.run?.run.id && (status === 'queued' || status === 'running') && (
-          <button className="button button-secondary" disabled={lab.busy} onClick={() => void lab.cancelRun(lab.run!.run.id)}><XCircle size={15}/> Cancel run</button>
-        )}
+        {(() => {
+          const activeRunId = lab.run?.run.id
+          return activeRunId && (status === 'queued' || status === 'running') ? (
+            <button className="button button-secondary" disabled={lab.busy} onClick={() => void lab.cancelRun(activeRunId)}><XCircle size={15}/> Cancel run</button>
+          ) : null
+        })()}
         <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.startRun() }}><Play size={15}/> {lab.busy ? 'Running…' : 'Run'}</button>
       </div>
     </div>
@@ -956,11 +959,14 @@ export function LiveVerification({ lab, go }: { lab: Lab; go: Go }) {
       <div><div className="eyebrow"><span className="eyebrow-pixel"/>VALIDATE / VERIFICATION CENTER</div><h1>Verification center</h1><p>Pass requires the numerical comparison against SciPy CSR. A finished process is not enough.</p></div>
       {verification && (
         <div className="heading-actions">
-          {lab.run?.run.id && (
-            <button className="button button-secondary" disabled={lab.busy} onClick={() => { void lab.rerun(lab.run!.run.id); go('Execution Monitor') }}>
-              <RotateCcw size={15}/> Rerun
-            </button>
-          )}
+          {(() => {
+            const activeRunId = lab.run?.run.id
+            return activeRunId ? (
+              <button className="button button-secondary" disabled={lab.busy} onClick={() => { void lab.rerun(activeRunId); go('Execution Monitor') }}>
+                <RotateCcw size={15}/> Rerun
+              </button>
+            ) : null
+          })()}
           <button className="button button-secondary" onClick={() => go('Benchmark Lab')}><Gauge size={15}/> View benchmarks</button>
         </div>
       )}
@@ -1314,11 +1320,14 @@ export function LiveHistory({ lab, go }: { lab: Lab; go: Go }) {
                 <td className="mono-value">{formatSpeed(item.speedup)}</td>
                 <td onClick={event => event.stopPropagation()}>
                   <div style={{ display: 'flex', gap: 6 }}>
-                    {item.run_id && (
-                      <button className="button button-secondary" style={{ height: 28, padding: '0 8px' }} disabled={lab.busy} title="Rerun" aria-label={`Rerun ${item.name}`} onClick={() => { void lab.rerun(item.run_id!); go('Execution Monitor') }}>
-                        <RotateCcw size={13}/>
-                      </button>
-                    )}
+                    {(() => {
+                      const rowRunId = item.run_id
+                      return rowRunId ? (
+                        <button className="button button-secondary" style={{ height: 28, padding: '0 8px' }} disabled={lab.busy} title="Rerun" aria-label={`Rerun ${item.name}`} onClick={() => { void lab.rerun(rowRunId); go('Execution Monitor') }}>
+                          <RotateCcw size={13}/>
+                        </button>
+                      ) : null
+                    })()}
                     <button className="button button-secondary" style={{ height: 28, padding: '0 8px' }} disabled={lab.busy} title="Delete experiment" aria-label={`Delete ${item.name}`} onClick={() => void lab.deleteExperiment(item.experiment_id)}>
                       <Trash2 size={13}/>
                     </button>
