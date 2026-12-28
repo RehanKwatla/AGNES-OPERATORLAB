@@ -6,6 +6,17 @@ const EXPERIMENT_KEY = 'operatorlab-experiment'
 const DEMO_TOKEN = 'demo-session'
 const DEMO_PROJECTS_KEY = 'operatorlab-demo-projects'
 
+// Experiment responses already include the baseline's stored analysis.
+function analysisFromExperiment(experiment: Experiment): Analysis | null {
+  const baseline = [...experiment.sources].reverse().find(source => source.role === 'baseline')
+  const value = baseline?.model_metadata?.analysis
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const analysis = value as Partial<Analysis>
+  return typeof analysis.summary === 'string' && Array.isArray(analysis.findings)
+    && typeof analysis.prompt_version === 'string' && typeof analysis.model === 'string'
+    ? analysis as Analysis : null
+}
+
 function readDemoProjects(): Project[] {
   try {
     const stored: unknown = JSON.parse(sessionStorage.getItem(DEMO_PROJECTS_KEY) ?? 'null')
@@ -163,12 +174,7 @@ export function useLab(notify: (message: string) => void) {
       setExperimentRuns(runsPage.items)
       const suggestionSource = [...restored.sources].reverse().find(source => source.role === 'suggestion')
       setSuggestion(suggestionSource ? { source_id: suggestionSource.id, content: suggestionSource.content } : null)
-      try {
-        setAnalysis(await api.storedAnalysis(token, experimentId))
-      } catch (cause) {
-        if (!(cause instanceof ApiError) || cause.status !== 404) throw cause
-        setAnalysis(null)
-      }
+      setAnalysis(analysisFromExperiment(restored))
       const previous = historyPage.items.find(item => item.experiment_id === experimentId && item.run_id)
       if (previous?.run_id) setRun(await api.runResults(token, previous.run_id))
     } catch {
@@ -261,12 +267,7 @@ export function useLab(notify: (message: string) => void) {
       setExperiment(restored)
       const suggestionSource = [...restored.sources].reverse().find(source => source.role === 'suggestion')
       setSuggestion(suggestionSource ? { source_id: suggestionSource.id, content: suggestionSource.content } : null)
-      try {
-        setAnalysis(await api.storedAnalysis(token, experimentId))
-      } catch (cause) {
-        if (!(cause instanceof ApiError) || cause.status !== 404) throw cause
-        setAnalysis(null)
-      }
+      setAnalysis(analysisFromExperiment(restored))
       const previous = history.find(item => item.experiment_id === experimentId && item.run_id)
       if (previous?.run_id) setRun(await api.runResults(token, previous.run_id))
       else setRun(null)
