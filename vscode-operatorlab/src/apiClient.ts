@@ -45,7 +45,7 @@ export class AgnesApiClient {
     }
     this.baseUrl = check.normalized
     this.fetchImpl = options.fetchImpl ?? fetch
-    this.timeoutMs = options.timeoutMs ?? 15_000
+    this.timeoutMs = options.timeoutMs ?? 60_000
   }
 
   private async request<T>(
