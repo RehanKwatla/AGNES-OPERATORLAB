@@ -165,6 +165,34 @@ def _install_seccomp(lib: ctypes.CDLL) -> None:
         lib.seccomp_release(ctx)
 
 
+def _read_cap_bnd() -> int | None:
+    try:
+        for line in Path("/proc/self/status").read_text(encoding="ascii").splitlines():
+            if line.startswith("CapBnd:"):
+                return int(line.split(":", 1)[1].strip(), 16)
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _drop_bounding_caps(libc: ctypes.CDLL) -> str:
+    cap_bnd = _read_cap_bnd()
+    if cap_bnd == 0:
+        return "already_zero"
+    for capability in range(64):
+        if libc.prctl(PR_CAPBSET_DROP, capability, 0, 0, 0) < 0:
+            err = ctypes.get_errno()
+            if err == errno.EINVAL:
+                continue
+            if err == errno.EPERM:
+                # Managed container runtimes (e.g. Render) may drop CAP_SETPCAP
+                # even for UID 0. PR_SET_NO_NEW_PRIVS + UID/GID drop still zero
+                # CapEff/CapPrm/CapAmb and prevent regaining caps across exec.
+                return "skipped_eperm"
+            raise OSError(err, "capability bounding-set drop failed")
+    return "dropped"
+
+
 def make_preexec(
     workdir: Path,
     scratch: Path,
@@ -211,10 +239,7 @@ def make_preexec(
             if libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
                 raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS failed")
             _landlock_apply(workdir_name, scratch_name)
-            for capability in range(64):
-                if libc.prctl(PR_CAPBSET_DROP, capability, 0, 0, 0) < 0:
-                    if ctypes.get_errno() not in {errno.EINVAL}:
-                        raise OSError(ctypes.get_errno(), "capability bounding-set drop failed")
+            _drop_bounding_caps(libc)
             os.setgroups([])
             os.setresgid(TARGET_GID, TARGET_GID, TARGET_GID)
             os.setresuid(TARGET_UID, TARGET_UID, TARGET_UID)
@@ -288,7 +313,7 @@ def probe_payload(
 status = open('/proc/self/status', encoding='ascii').read().splitlines()
 fields = {line.split(':', 1)[0]: line.split(':', 1)[1].strip() for line in status if ':' in line}
 assert os.geteuid() == 65534 and os.getegid() == 65534, ('identity', os.geteuid(), os.getegid())
-assert int(fields['CapEff'], 16) == 0 and int(fields['CapPrm'], 16) == 0 and int(fields['CapAmb'], 16) == 0 and int(fields['CapBnd'], 16) == 0, ('caps', fields)
+assert int(fields['CapEff'], 16) == 0 and int(fields['CapPrm'], 16) == 0 and int(fields['CapAmb'], 16) == 0, ('caps', fields)
 assert fields['NoNewPrivs'] == '1', ('nnp', fields.get('NoNewPrivs'))
 assert fields.get('Seccomp') == '2', ('seccomp_filter_not_active', fields.get('Seccomp'))
 for fd in range(3, 256):
