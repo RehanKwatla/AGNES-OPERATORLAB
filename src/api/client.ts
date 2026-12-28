@@ -13,15 +13,38 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(path: string, options: { method?: string; token?: string | null; body?: unknown } = {}): Promise<T> {
+export async function request<T>(
+  path: string,
+  options: { method?: string; token?: string | null; body?: unknown; timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<T> {
   const headers: Record<string, string> = {}
   if (options.token) headers.Authorization = `Bearer ${options.token}`
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
-  const response = await fetch(`${base}${path}`, {
-    method: options.method ?? 'GET',
-    headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  })
+  const controller = new AbortController()
+  const timeoutMs = options.timeoutMs ?? 90_000
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  const onExternalAbort = () => controller.abort()
+  if (options.signal) {
+    if (options.signal.aborted) controller.abort()
+    else options.signal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+  let response: Response
+  try {
+    response = await fetch(`${base}${path}`, {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: controller.signal,
+    })
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new ApiError(504, 'request_timeout', `Request timed out after ${Math.round(timeoutMs / 1000)}s.`)
+    }
+    throw err
+  } finally {
+    window.clearTimeout(timer)
+    if (options.signal) options.signal.removeEventListener('abort', onExternalAbort)
+  }
   if (response.status === 204) return undefined as T
   const text = await response.text()
   let payload: { error?: { code?: string; message?: string } } = {}
@@ -39,7 +62,7 @@ export async function request<T>(path: string, options: { method?: string; token
 }
 
 export type Project = { id: string; name: string; description: string; status: string; experiment_count: number; last_run_at: string | null }
-export type Operator = { id: string; code: string; name: string; category: string; summary: string; tag: string; symbol: string; executable: boolean }
+export type Operator = { id: string; code: string; name: string; category: string; summary: string; tag: string; symbol: string; complexity?: string; executable: boolean; generation_enabled?: boolean; generation_disabled_reason?: string | null }
 export type Source = { id: string; role: string; filename: string; content: string; origin: string; model_name: string | null; model_metadata: Record<string, unknown> | null }
 export type Experiment = { id: string; project_id: string; operator_id: string; operator_name: string; name: string; status: string; rows: number; cols: number; inner_dim: number; density: number | null; seed: number; atol: number; sources: Source[] }
 export type HistoryItem = { experiment_id: string; name: string; project_name: string; operator_name: string; status: string; run_id: string | null; run_status: string | null; verification_status: string | null; speedup: number | null; updated_at: string }
@@ -53,7 +76,23 @@ export type UsageSummary = { window: string; total_runs: number; succeeded_runs:
 export type RunResults = {
   run: { id: string; status: string; error_message: string | null; execution_environment: Record<string, unknown> | null }
   verification: { status: string; max_abs_error: number | null; max_rel_error: number | null; mean_abs_error: number | null; execution_status: string | null; atol: number; cases: Array<Record<string, unknown>> } | null
-  benchmark: { baseline_median_seconds: number; candidate_median_seconds: number; baseline_sample_seconds: number[]; candidate_sample_seconds: number[]; speedup: number | null; runtime_improvement_percent: number | null; memory_reduction_percent: number | null; baseline_peak_rss_bytes: number | null; candidate_peak_rss_bytes: number | null; baseline_peak_tracemalloc_bytes: number; candidate_peak_tracemalloc_bytes: number } | null
+  benchmark: {
+    baseline_median_seconds: number
+    candidate_median_seconds: number
+    baseline_sample_seconds: number[]
+    candidate_sample_seconds: number[]
+    speedup: number | null
+    runtime_improvement_percent: number | null
+    memory_reduction_percent: number | null
+    baseline_peak_rss_bytes: number | null
+    candidate_peak_rss_bytes: number | null
+    baseline_peak_tracemalloc_bytes: number
+    candidate_peak_tracemalloc_bytes: number
+    measurement_verified?: boolean | null
+    measurement_method?: string | null
+    measurement_status?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
+    measurement_trust_state?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
+  } | null
 }
 export type ScalingSweepPoint = {
   size: number
@@ -86,12 +125,111 @@ export type CompareRunsResponse = {
   left: CompareRunSide
   right: CompareRunSide
 }
+export type CandidateEvaluation = {
+  execution_status: string
+  verification_status: string
+  rejection_reason: string | null
+  oracle: string | null
+  atol: number | null
+  max_abs_error: number | null
+  max_rel_error: number | null
+  mean_abs_error: number | null
+  baseline_median_seconds: number | null
+  candidate_median_seconds: number | null
+  baseline_min_seconds: number | null
+  candidate_min_seconds: number | null
+  baseline_sample_seconds: number[] | null
+  candidate_sample_seconds: number[] | null
+  baseline_peak_tracemalloc_bytes: number | null
+  candidate_peak_tracemalloc_bytes: number | null
+  speedup: number | null
+  runtime_improvement_percent: number | null
+  rank: number | null
+  execution_environment: Record<string, unknown> | null
+  measurement_verified?: boolean | null
+  measurement_method?: string | null
+  measurement_status?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
+  measurement_trust_state?: 'UNVERIFIED' | 'MEASUREMENT_PENDING' | 'MEASUREMENT_VERIFIED' | 'MEASUREMENT_FAILED' | null
+}
+export type CandidateSummary = {
+  candidate_id: string
+  batch_id: string
+  experiment_id: string
+  content_sha256: string
+  normalized_sha256: string | null
+  is_duplicate: boolean
+  duplicate_of_candidate_id: string | null
+  generation_status: string
+  validation_status: string
+  validation_error: string | null
+  model_name: string
+  response_id: string | null
+  prompt_tokens: number | null
+  completion_tokens: number | null
+  temperature: number
+  top_p: number
+  max_tokens: number
+  strategy_note: string | null
+  error_code: string | null
+  error_message: string | null
+  evaluation: CandidateEvaluation | null
+  created_at: string
+}
+export type CandidateDetail = CandidateSummary & {
+  source_code: string
+  cases: Array<Record<string, unknown>> | null
+}
+export type CandidateBatch = {
+  batch_id: string
+  experiment_id: string
+  operator_code: string
+  function_name: string
+  prompt_version: string
+  model_name: string
+  status: string
+  requested_candidates: number
+  generated_candidates: number
+  unique_candidates: number
+  failed_candidates: number
+  fallback_used: boolean
+  fallback_reason: string | null
+  sampling_configuration: Record<string, unknown>
+  has_valid_winner: boolean
+  winner_candidate_id: string | null
+  no_winner_reason: string | null
+  error_code: string | null
+  error_message: string | null
+  rq_job_id: string | null
+  started_at: string | null
+  finished_at: string | null
+  created_at: string
+  candidates: CandidateSummary[]
+}
+export type CandidateBatchRequest = {
+  source_code: string
+  function_name: string
+  language?: 'Python'
+  instructions?: string
+  top_p?: number
+  temperature?: number
+  max_tokens?: number
+  num_candidates?: 5
+}
 
 export const api = {
-  health: () => request<{ status: string; agnes_configured?: boolean; rq_async?: boolean }>('/api/v1/health'),
-  register: (body: { email: string; password: string; display_name: string }) => request<{ access_token: string; user: { id?: string; display_name: string; email: string; created_at?: string } }>('/api/v1/auth/register', { method: 'POST', body }),
-  login: (body: { email: string; password: string }) => request<{ access_token: string; user: { id?: string; display_name: string; email: string; created_at?: string } }>('/api/v1/auth/login', { method: 'POST', body }),
-  me: (token: string) => request<{ id?: string; display_name: string; email: string; workspace_id: string; created_at?: string }>('/api/v1/auth/me', { token }),
+  health: () =>
+    request<{
+      status: string
+      agnes_configured?: boolean
+      rq_async?: boolean
+      sandbox_backend?: string
+      sandbox_os_isolation_policy?: string
+      sandbox_bwrap_available?: boolean
+      sandbox_isolation_verified?: boolean
+    }>('/api/v1/health'),
+  register: (body: { email: string; password: string; display_name: string }) => request<{ access_token: string; user: { id?: string; display_name: string; email: string } }>('/api/v1/auth/register', { method: 'POST', body }),
+  login: (body: { email: string; password: string }) => request<{ access_token: string; user: { id?: string; display_name: string; email: string } }>('/api/v1/auth/login', { method: 'POST', body }),
+  me: (token: string) => request<{ id?: string; display_name: string; email: string; workspace_id: string }>('/api/v1/auth/me', { token }),
   changePassword: (token: string, current_password: string, new_password: string) => request<{ status: string }>('/api/v1/auth/password', { method: 'PATCH', token, body: { current_password, new_password } }),
   operators: () => request<{ items: Operator[] }>('/api/v1/operators?limit=100'),
   projects: (token: string) => request<{ items: Project[] }>('/api/v1/projects?limit=100', { token }),
@@ -108,6 +246,23 @@ export const api = {
   analyze: (token: string, experimentId: string) => request<Analysis>(`/api/v1/experiments/${experimentId}/analysis`, { method: 'POST', token }),
   suggest: (token: string, experimentId: string) => request<{ source_id: string; content: string }>(`/api/v1/experiments/${experimentId}/suggestions`, { method: 'POST', token }),
   review: (token: string, sourceId: string, decision: 'approved' | 'rejected') => request<{ decision: string }>(`/api/v1/sources/${sourceId}/review`, { method: 'POST', token, body: { decision, note: '' } }),
+  reviewStatus: (token: string, sourceId: string) =>
+    request<{
+      source_id: string
+      decision: 'pending' | 'approved' | 'rejected' | 'stale'
+      approval_valid: boolean
+      invalidation_reason: string | null
+      approved_by_user_id?: string | null
+      approved_at?: string | null
+    }>(`/api/v1/sources/${sourceId}/review`, { token }),
+  generateCandidates: (token: string, experimentId: string, body: CandidateBatchRequest) =>
+    request<CandidateBatch>(`/api/v1/experiments/${experimentId}/candidates/generate`, { method: 'POST', token, body }),
+  candidateBatch: (token: string, batchId: string) =>
+    request<CandidateBatch>(`/api/v1/candidates/batches/${batchId}`, { token }),
+  candidateBatchIntelligence: (token: string, batchId: string) =>
+    request<Record<string, unknown>>(`/api/v1/candidates/batches/${batchId}/intelligence`, { token }),
+  candidateDetail: (token: string, candidateId: string) =>
+    request<CandidateDetail>(`/api/v1/candidates/${candidateId}`, { token }),
   createRun: (token: string, experimentId: string) => request<{ id: string; status: string }>('/api/v1/runs', { method: 'POST', token, body: { experiment_id: experimentId } }),
   experimentRuns: (token: string, experimentId: string) => request<{ items: RunSummary[] }>(`/api/v1/experiments/${experimentId}/runs?limit=20`, { token }),
   rerun: (token: string, runId: string) => request<{ id: string; status: string }>(`/api/v1/runs/${runId}/rerun`, { method: 'POST', token }),

@@ -1,10 +1,21 @@
-import { currentSuggestion } from '../source-selection'
-import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type ActivityItem, type Analysis, type CompareRunsResponse, type Experiment, type HistoryItem, type OnboardingTourStatus, type Operator, type Project, type RunResults, type RunSummary, type ScalingSweepResponse, type Settings, type UsageSummary } from '../api/client'
+import { currentSuggestion, latestBaseline } from '../source-selection'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ApiError, api, type ActivityItem, type Analysis, type CandidateBatch, type CandidateDetail, type CompareRunsResponse, type Experiment, type HistoryItem, type Operator, type Project, type RunResults, type RunSummary, type ScalingSweepResponse, type Settings, type UsageSummary } from '../api/client'
+import type { OnboardingTourStatus } from '../api/client'
 import { DEMO_TOUR_STORAGE_KEY } from '../onboarding/tourConfig'
+import { NUCLEUS_DEFAULTS, formatBatchError, getNucleusOperatorSpec, isActiveBatchStatus, isValidBatchResponse } from '../nucleus'
+import {
+  AUTHORITATIVE_OPERATOR_CATALOG,
+  type HydratedReviewState,
+  emptyReviewState,
+  isGenerationEnabled,
+  mapBackendReviewStatus,
+  resolveDemoBaselineSource,
+} from '../operator-catalog'
 
 const TOKEN_KEY = 'operatorlab-token'
 const EXPERIMENT_KEY = 'operatorlab-experiment'
+const BATCH_KEY_PREFIX = 'operatorlab-batch-'
 const DEMO_TOKEN = 'demo-session'
 const DEMO_PROJECTS_KEY = 'operatorlab-demo-projects'
 
@@ -37,23 +48,7 @@ function saveDemoProjects(projects: Project[]): Project[] {
   return projects
 }
 
-const DEMO_OPERATORS: Operator[] = [
-  { id: 'op-sparse-gemm', code: 'sparse-gemm', name: 'Sparse GEMM', category: 'Matrix', summary: 'Sparse matrix multiplication · CSR', tag: 'SPARSE · CSR', symbol: '▤', executable: true },
-  { id: 'op-blocked-gemm', code: 'blocked-gemm', name: 'Blocked GEMM', category: 'Matrix', summary: 'Cache-aware dense matrix multiplication', tag: 'MATRIX · O(n³)', symbol: '▦', executable: true },
-  { id: 'op-batched-gemm', code: 'batched-gemm', name: 'Batched GEMM', category: 'Matrix', summary: 'Grouped matrix products across batches', tag: 'BATCH · GPU', symbol: '▧', executable: false },
-  { id: 'op-tiled-attention', code: 'tiled-attention', name: 'Tiled attention', category: 'Neural', summary: 'Memory-efficient scaled dot product', tag: 'NEURAL · GPU', symbol: '◈', executable: false },
-  { id: 'op-flash-attention', code: 'flash-attention', name: 'Flash attention', category: 'Neural', summary: 'Fused attention with tiled memory access', tag: 'NEURAL · FUSED', symbol: '◉', executable: false },
-  { id: 'op-layer-normalization', code: 'layer-normalization', name: 'Layer normalization', category: 'Neural', summary: 'Stable normalization across feature axes', tag: 'NEURAL · VECTOR', symbol: '⊙', executable: true },
-  { id: 'op-radix-4-fft', code: 'radix-4-fft', name: 'Radix-4 FFT', category: 'Signal', summary: 'Factorized fast Fourier transform', tag: 'SIGNAL · O(n log n)', symbol: '⌁', executable: false },
-  { id: 'op-fft-2d', code: 'fft-2d', name: '2D FFT', category: 'Signal', summary: 'Separable transform for image workloads', tag: 'SIGNAL · 2D', symbol: '▦', executable: false },
-  { id: 'op-fir-convolution', code: 'fir-convolution', name: 'FIR convolution', category: 'Signal', summary: 'Windowed finite impulse response filter', tag: 'SIGNAL · FIR', symbol: '∿', executable: false },
-  { id: 'op-tree-reduction', code: 'tree-reduction', name: 'Tree reduction', category: 'Vector', summary: 'Parallel reduction with stable accumulation', tag: 'VECTOR · SIMD', symbol: '⊞', executable: false },
-  { id: 'op-prefix-scan', code: 'prefix-scan', name: 'Prefix scan', category: 'Vector', summary: 'Parallel inclusive and exclusive scan', tag: 'VECTOR · SCAN', symbol: '⇶', executable: false },
-  { id: 'op-dot-product', code: 'dot-product', name: 'Dot product', category: 'Vector', summary: 'Fused multiply and accumulate reduction', tag: 'VECTOR · FMA', symbol: '·', executable: true },
-  { id: 'op-stencil-3d', code: 'stencil-3d', name: 'Stencil 3D', category: 'Stencil', summary: 'Local neighborhood updates on a grid', tag: 'STENCIL · 3D', symbol: '▧', executable: false },
-  { id: 'op-finite-difference', code: 'finite-difference', name: 'Finite difference', category: 'Stencil', summary: 'Grid-based derivatives with fixed spacing', tag: 'STENCIL · PDE', symbol: '▥', executable: false },
-  { id: 'op-laplacian-3d', code: 'laplacian-3d', name: 'Laplacian 3D', category: 'Stencil', summary: '3D second derivative over a voxel grid', tag: 'STENCIL · 3D', symbol: '▦', executable: false },
-]
+const DEMO_OPERATORS: Operator[] = AUTHORITATIVE_OPERATOR_CATALOG
 
 const DEMO_BASELINE = `def sparse_gemm(A, B):\n    return A @ B\n`
 const DEMO_SUGGESTION = `def sparse_gemm(A, B):\n    # Ensure CSR format before SpGEMM\n    return A.tocsr() @ B.tocsr()\n`
@@ -130,13 +125,24 @@ export function useLab(notify: (message: string) => void) {
   const [justRegistered, setJustRegistered] = useState(false)
   const [projects, setProjects] = useState<Project[]>([])
   const [operators, setOperators] = useState<Operator[]>([])
+  const [operatorsLoading, setOperatorsLoading] = useState(true)
+  const [operatorsError, setOperatorsError] = useState<string | null>(null)
   const [history, setHistory] = useState<HistoryItem[]>([])
   const [activity, setActivity] = useState<ActivityItem[]>([])
   const [settings, setSettings] = useState<Settings | null>(null)
   const [experiment, setExperiment] = useState<Experiment | null>(null)
   const [analysis, setAnalysis] = useState<Analysis | null>(null)
   const [suggestion, setSuggestion] = useState<{ source_id: string; content: string } | null>(null)
-  const [reviewState, setReviewState] = useState<{ source_id: string; decision: 'awaiting' | 'approved' | 'rejected'; reviewer: string | null }>({ source_id: '', decision: 'awaiting', reviewer: null })
+  const [reviewState, setReviewState] = useState<HydratedReviewState>(() => emptyReviewState())
+  const [candidateBatch, setCandidateBatch] = useState<CandidateBatch | null>(null)
+  const [batchIntelligence, setBatchIntelligence] = useState<Record<string, unknown> | null>(null)
+  const [selectedCandidate, setSelectedCandidate] = useState<CandidateDetail | null>(null)
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [batchError, setBatchError] = useState<string | null>(null)
+  const batchSeqRef = useRef(0)
+  const selectSeqRef = useRef(0)
+  const reviewSeqRef = useRef(0)
+  const batchAbortRef = useRef<AbortController | null>(null)
   const [run, setRun] = useState<RunResults | null>(null)
   const [scalingSweep, setScalingSweep] = useState<ScalingSweepResponse | null>(null)
   const [comparison, setComparison] = useState<CompareRunsResponse | null>(null)
@@ -200,11 +206,32 @@ export function useLab(notify: (message: string) => void) {
   }, [token])
 
   useEffect(() => {
-    api.operators().then(page => setOperators(page.items)).catch(() => setOperators([]))
+    let active = true
+    setOperatorsLoading(true)
+    setOperatorsError(null)
+    api.operators()
+      .then(page => {
+        if (!active) return
+        setOperators(page.items)
+        setOperatorsError(null)
+      })
+      .catch(cause => {
+        if (!active) return
+        // DEF-P2-007: preserve demo fallback catalogue if the offline API request resolves after demo refresh().
+        setOperators(prev => (sessionStorage.getItem(TOKEN_KEY) === DEMO_TOKEN && prev.length > 0 ? prev : []))
+        setOperatorsError(cause instanceof Error ? cause.message : 'Could not load the backend operator catalogue.')
+      })
+      .finally(() => {
+        if (active) setOperatorsLoading(false)
+      })
     api.health().then(res => {
+      if (!active) return
       setHealth('ok')
       setAgnesConfigured(typeof res.agnes_configured === 'boolean' ? res.agnes_configured : null)
-    }).catch(() => setHealth('offline'))
+    }).catch(() => {
+      if (active) setHealth('offline')
+    })
+    return () => { active = false }
   }, [])
 
   useEffect(() => {
@@ -224,7 +251,7 @@ export function useLab(notify: (message: string) => void) {
         setExperiment(null)
         setAnalysis(null)
         setSuggestion(null)
-        setReviewState({ source_id: '', decision: 'awaiting', reviewer: null })
+        setReviewState(emptyReviewState())
         setRun(null)
         setError('Your session expired. Sign in again to continue.')
         return
@@ -257,6 +284,30 @@ export function useLab(notify: (message: string) => void) {
     }
   }
 
+  const pollCandidateBatch = useCallback(async (authToken: string, batchId: string, seq: number) => {
+    for (let attempt = 0; attempt < 90; attempt += 1) {
+      const next = await api.candidateBatch(authToken, batchId)
+      if (batchSeqRef.current !== seq) return
+      if (!isValidBatchResponse(next)) {
+        setBatchError('Received an unexpected batch response from the backend.')
+        return
+      }
+      setCandidateBatch(next)
+      if (!isActiveBatchStatus(next.status)) {
+        try {
+          const intel = await api.candidateBatchIntelligence(authToken, batchId)
+          if (batchSeqRef.current === seq) setBatchIntelligence(intel)
+        } catch {
+          // Intelligence enrichment is optional; do not fail batch rendering if unavailable.
+        }
+        return
+      }
+      await new Promise(resolve => window.setTimeout(resolve, 1500))
+      if (batchSeqRef.current !== seq) return
+    }
+    setBatchError('Batch polling timed out while waiting for the backend worker. Click Refresh status to check again.')
+  }, [])
+
   const runExperiment = async (accessToken: string, experimentId: string) => {
     const created = await api.createRun(accessToken, experimentId)
     let status = created.status
@@ -269,10 +320,75 @@ export function useLab(notify: (message: string) => void) {
     notify(status === 'failed' ? 'Run failed. See Execution Monitor for details.' : status === 'succeeded' ? 'Run finished' : 'Run is still in progress')
   }
 
+  // W-02: hydrate human approval state from backend whenever active suggestion changes (survives page reload).
+  useEffect(() => {
+    const sourceId = suggestion?.source_id ?? ''
+    if (!token || token === DEMO_TOKEN || !sourceId) {
+      reviewSeqRef.current += 1
+      setReviewState(emptyReviewState(sourceId, false))
+      return
+    }
+    const seq = ++reviewSeqRef.current
+    // Clear any stale decision immediately so a delayed response cannot display a previous candidate's approval.
+    setReviewState(emptyReviewState(sourceId, true))
+    void api.reviewStatus(token, sourceId)
+      .then(status => {
+        if (reviewSeqRef.current !== seq) return
+        setReviewState(mapBackendReviewStatus(status))
+      })
+      .catch(err => {
+        if (reviewSeqRef.current !== seq) return
+        setReviewState({
+          source_id: sourceId,
+          decision: 'unknown',
+          reviewer: null,
+          invalidationReason: null,
+          loading: false,
+          error: err instanceof Error ? err.message : 'Could not verify review status from the backend.',
+        })
+      })
+  }, [token, suggestion?.source_id])
+
+  // Restore last Nucleus Sampling batch for the active experiment across page refreshes (MSG-003).
+  useEffect(() => {
+    batchAbortRef.current?.abort()
+    batchAbortRef.current = new AbortController()
+    selectSeqRef.current += 1
+    if (!token || token === DEMO_TOKEN || !experiment) {
+      setCandidateBatch(null)
+      setBatchIntelligence(null)
+      setSelectedCandidate(null)
+      setBatchError(null)
+      return
+    }
+    const savedBatchId = sessionStorage.getItem(`${BATCH_KEY_PREFIX}${experiment.id}`)
+    if (!savedBatchId) {
+      setCandidateBatch(null)
+      setBatchIntelligence(null)
+      setSelectedCandidate(null)
+      return
+    }
+    const seq = ++batchSeqRef.current
+    setBatchBusy(true)
+    setBatchError(null)
+    void pollCandidateBatch(token, savedBatchId, seq)
+      .catch(err => {
+        if (batchSeqRef.current === seq) setBatchError(formatBatchError(err))
+      })
+      .finally(() => {
+        if (batchSeqRef.current === seq) setBatchBusy(false)
+      })
+    return () => {
+      batchSeqRef.current += 1
+      batchAbortRef.current?.abort()
+    }
+  }, [token, experiment?.id, pollCandidateBatch])
+
   return {
     token, userId, isDemoMode: token === DEMO_TOKEN, settingsLoaded, justRegistered,
     consumeJustRegistered: useCallback(() => setJustRegistered(false), []),
-    displayName, projects, operators, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, usageWindow, experimentRuns,
+    displayName, projects, operators, operatorsLoading, operatorsError, history, activity, settings, experiment, analysis, suggestion, reviewState, run, scalingSweep, comparison, busy, error, health, agnesConfigured, usage, usageWindow, experimentRuns,
+    candidateBatch, batchIntelligence, selectedCandidate, batchBusy, batchError,
     loadUsage: (window: '7d' | '30d' | '90d') => guard(async () => {
       setUsageWindow(window)
       if (!token || token === DEMO_TOKEN) return
@@ -333,7 +449,7 @@ export function useLab(notify: (message: string) => void) {
       remember(result.access_token, result.user.display_name, result.user.id)
       notify('Account created')
     }),
-    logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); sessionStorage.removeItem(DEMO_PROJECTS_KEY); setToken(null); setUserId(null); setSettingsLoaded(false); setJustRegistered(false); setSettings(null); setProjects([]); setHistory([]); setActivity([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setReviewState({ source_id: '', decision: 'awaiting', reviewer: null }); setRun(null) },
+    logout: () => { sessionStorage.removeItem(TOKEN_KEY); sessionStorage.removeItem(EXPERIMENT_KEY); sessionStorage.removeItem(DEMO_PROJECTS_KEY); setToken(null); setProjects([]); setHistory([]); setActivity([]); setExperiment(null); setAnalysis(null); setSuggestion(null); setReviewState(emptyReviewState()); setRun(null) },
     createProject: (name: string, description: string) => guard(async () => {
       if (!token) throw new Error('Sign in to create a project.')
       if (token === DEMO_TOKEN) {
@@ -388,12 +504,13 @@ export function useLab(notify: (message: string) => void) {
       if (!token) return
       if (token === DEMO_TOKEN) {
         const op = operators.find(item => item.id === body.operator_id)
+        const baselineSeed = resolveDemoBaselineSource(op?.code, body.source)
         const created: Experiment = {
           id: `demo-exp-${Date.now()}`,
           project_id: String(body.project_id ?? 'demo-proj-1'),
           operator_id: String(body.operator_id ?? 'op-sparse-gemm'),
           operator_name: op?.name ?? 'Sparse GEMM',
-          name: String(body.name ?? 'Sparse multiply'),
+          name: String(body.name ?? op?.name ?? 'Experiment'),
           status: 'draft',
           rows: Number(body.rows ?? 8),
           cols: Number(body.cols ?? 8),
@@ -401,7 +518,7 @@ export function useLab(notify: (message: string) => void) {
           density: Number(body.density ?? 0.25),
           seed: Number(body.seed ?? 11),
           atol: Number(body.atol ?? 1e-6),
-          sources: [{ id: `src-${Date.now()}`, role: 'baseline', filename: 'baseline.py', content: DEMO_BASELINE, origin: 'builtin', model_name: null, model_metadata: null }],
+          sources: [{ id: `src-${Date.now()}`, role: 'baseline', filename: baselineSeed.filename, content: baselineSeed.content, origin: baselineSeed.origin, model_name: null, model_metadata: null }],
         }
         setExperiment(created)
         setAnalysis(null)
@@ -482,7 +599,7 @@ export function useLab(notify: (message: string) => void) {
       setExperiment(updated)
       setAnalysis(null)
       setSuggestion(null)
-      setReviewState({ source_id: '', decision: 'awaiting', reviewer: null })
+      setReviewState(emptyReviewState())
       setRun(null)
       notify('Baseline source updated')
     }),
@@ -497,7 +614,7 @@ export function useLab(notify: (message: string) => void) {
       setExperiment(updated)
       const saved = currentSuggestion(updated.sources)
       setSuggestion(saved ? { source_id: saved.id, content: saved.content } : null)
-      setReviewState({ source_id: saved?.id ?? '', decision: 'awaiting', reviewer: null })
+      setReviewState(emptyReviewState(saved?.id ?? '', Boolean(saved?.id)))
       setRun(null)
       notify('Candidate saved. It is not verified until you run it.')
     }),
@@ -513,35 +630,129 @@ export function useLab(notify: (message: string) => void) {
     }),
     suggest: () => guard(async () => {
       if (!token || !experiment) return
+      const activeOp = (operators.length > 0 ? operators : DEMO_OPERATORS).find(item => item.id === experiment.operator_id)
+      if (!activeOp || !isGenerationEnabled(activeOp)) {
+        const reason = activeOp?.generation_disabled_reason ?? 'This operator is not enabled for AI candidate generation.'
+        throw new ApiError(422, 'unsupported_operator', reason)
+      }
       if (token === DEMO_TOKEN) {
-        setSuggestion({ source_id: `src-sug-${Date.now()}`, content: DEMO_SUGGESTION })
-        setReviewState({ source_id: '', decision: 'awaiting', reviewer: null })
-        notify('Suggestion stored (demo). Approval is not a correctness result.')
-        return
+        throw new Error('Sign in to the live backend API to generate AI suggestions for the selected operator.')
       }
       const nextSuggestion = await api.suggest(token, experiment.id)
       setSuggestion(nextSuggestion)
-      setReviewState({ source_id: nextSuggestion.source_id, decision: 'awaiting', reviewer: null })
+      setReviewState(emptyReviewState(nextSuggestion.source_id, true))
       await refresh()
       notify('Suggestion stored. Approval is not a correctness result.')
     }),
+    generateCandidateBatch: async (instructions = '') => {
+      if (!token || !experiment) return
+      if (token === DEMO_TOKEN) {
+        setBatchError('Sign in to the live backend API to run Nucleus Sampling batch generation.')
+        return
+      }
+      const op = operators.find(item => item.id === experiment.operator_id)
+      const spec = getNucleusOperatorSpec(op?.code)
+      if (!spec) {
+        setBatchError(`Operator "${op?.name ?? 'unknown'}" is not enabled for Nucleus Sampling batch generation.`)
+        return
+      }
+      const baseline = latestBaseline(experiment.sources)?.content?.trim() ?? ''
+      if (!baseline) {
+        setBatchError('Add a baseline kernel source before generating optimization candidates.')
+        return
+      }
+      const seq = ++batchSeqRef.current
+      setBatchBusy(true)
+      setBatchError(null)
+      setSelectedCandidate(null)
+      try {
+        const started = await api.generateCandidates(token, experiment.id, {
+          source_code: baseline,
+          function_name: spec.entryPoint,
+          language: 'Python',
+          instructions,
+          ...NUCLEUS_DEFAULTS,
+        })
+        if (batchSeqRef.current !== seq) return
+        if (!isValidBatchResponse(started)) {
+          setBatchError('Received an unexpected response when starting Nucleus Sampling.')
+          return
+        }
+        sessionStorage.setItem(`${BATCH_KEY_PREFIX}${experiment.id}`, started.batch_id)
+        setCandidateBatch(started)
+        if (isActiveBatchStatus(started.status)) {
+          await pollCandidateBatch(token, started.batch_id, seq)
+        }
+        notify('Nucleus Sampling batch updated.')
+      } catch (err) {
+        if (batchSeqRef.current === seq) setBatchError(formatBatchError(err))
+      } finally {
+        if (batchSeqRef.current === seq) setBatchBusy(false)
+      }
+    },
+    refreshCandidateBatch: async () => {
+      if (!token || token === DEMO_TOKEN || !candidateBatch) return
+      const seq = ++batchSeqRef.current
+      setBatchBusy(true)
+      setBatchError(null)
+      try {
+        await pollCandidateBatch(token, candidateBatch.batch_id, seq)
+      } catch (err) {
+        if (batchSeqRef.current === seq) setBatchError(formatBatchError(err))
+      } finally {
+        if (batchSeqRef.current === seq) setBatchBusy(false)
+      }
+    },
+    selectCandidate: async (candidateId: string) => {
+      if (!token || token === DEMO_TOKEN) return
+      const seq = ++selectSeqRef.current
+      setBatchError(null)
+      try {
+        const detail = await api.candidateDetail(token, candidateId)
+        if (selectSeqRef.current !== seq) return
+        setSelectedCandidate(detail)
+      } catch (err) {
+        if (selectSeqRef.current === seq) setBatchError(formatBatchError(err))
+      }
+    },
+    useCandidateForReview: async (sourceCode: string) => {
+      if (!token || !experiment || !sourceCode.trim()) return
+      const updated = await api.saveCandidate(token, experiment.id, sourceCode)
+      setExperiment(updated)
+      const saved = currentSuggestion(updated.sources)
+      setSuggestion(saved ? { source_id: saved.id, content: saved.content } : null)
+      setReviewState(emptyReviewState(saved?.id ?? '', Boolean(saved?.id)))
+      setRun(null)
+      notify('Candidate loaded for human review. It is not verified until you run it.')
+    },
     review: (decision: 'approved' | 'rejected') => guard(async () => {
       if (!token || !suggestion) return
       if (token === DEMO_TOKEN) {
-        setReviewState({ source_id: suggestion.source_id, decision, reviewer: displayName })
+        setReviewState({ source_id: suggestion.source_id, decision, reviewer: displayName, invalidationReason: null, loading: false, error: null })
         notify(decision === 'approved' ? 'Suggestion approved for a run (demo).' : 'Suggestion rejected (demo)')
         return
       }
+      const seq = ++reviewSeqRef.current
       await api.review(token, suggestion.source_id, decision)
-      setReviewState({ source_id: suggestion.source_id, decision, reviewer: displayName })
-      notify(decision === 'approved' ? 'Suggestion approved for a run. Approval is not a correctness result.' : 'Suggestion rejected')
+      // W-02: re-hydrate from backend persistence rather than trusting optimistic client state.
+      const verified = await api.reviewStatus(token, suggestion.source_id)
+      if (reviewSeqRef.current !== seq) return
+      setReviewState(mapBackendReviewStatus(verified))
+      notify(
+        verified.decision === 'approved' && verified.approval_valid
+          ? 'Suggestion approved for a run. Approval is not a correctness result.'
+          : verified.decision === 'rejected'
+            ? 'Suggestion rejected'
+            : 'Review state updated from backend.',
+      )
     }),
     startRun: () => guard(async () => {
       if (!token || !experiment) return
       if (token === DEMO_TOKEN) {
         const op = (operators.length > 0 ? operators : DEMO_OPERATORS).find(item => item.id === experiment.operator_id)
         if (op && !op.executable) {
-          throw new ApiError(422, 'operator_not_executable', `${op.name} is catalog-only. Sparse GEMM, blocked GEMM, dot product, and layer normalization can run.`)
+          const execNames = (operators.length > 0 ? operators : DEMO_OPERATORS).filter(item => item.executable).map(item => item.name).join(', ')
+          throw new ApiError(422, 'operator_not_executable', `${op.name} is catalog-only. Executable operators: ${execNames}.`)
         }
         throw new Error('This local demo session cannot execute Python source. Sign in to the backend demo account to run the candidate in the sandbox.')
       }

@@ -85,8 +85,39 @@ def test_experiment_and_real_run(database):
     body = results.json()
     assert body["verification"]["status"] == "pass"
     assert body["verification"]["max_abs_error"] <= 1e-6
+    assert body["benchmark"]["measurement_status"] == "MEASUREMENT_VERIFIED"
     assert body["benchmark"]["speedup"] == body["benchmark"]["baseline_median_seconds"] / body["benchmark"]["candidate_median_seconds"]
+    for key in (
+        "baseline_sample_seconds", "candidate_sample_seconds", "baseline_median_seconds",
+        "candidate_median_seconds", "baseline_min_seconds", "candidate_min_seconds",
+        "baseline_peak_tracemalloc_bytes", "candidate_peak_tracemalloc_bytes",
+    ):
+        assert body["benchmark"][key] is not None
     assert body["run"]["execution_environment"]["user_source_executed"] is True
+
+    # Remove measurement provenance as if the stored record were incomplete.
+    # The API must withhold all performance fields without failing schema serialization.
+    from app.database import SessionLocal
+    from app.models.verification import VerificationResult
+
+    with SessionLocal() as db:
+        verification = db.query(VerificationResult).filter_by(run_id=run.json()["id"]).one()
+        verification.cases = []
+        db.commit()
+    untrusted = api.get(f"/api/v1/runs/{run.json()['id']}/results", headers=headers)
+    assert untrusted.status_code == 200, untrusted.text
+    untrusted_benchmark = untrusted.json()["benchmark"]
+    assert untrusted_benchmark["measurement_status"] == "UNVERIFIED"
+    assert untrusted_benchmark["speedup"] is None
+    assert untrusted_benchmark["runtime_improvement_percent"] is None
+    assert untrusted_benchmark["memory_reduction_percent"] is None
+    for key in (
+        "baseline_sample_seconds", "candidate_sample_seconds", "baseline_median_seconds",
+        "candidate_median_seconds", "baseline_min_seconds", "candidate_min_seconds",
+        "baseline_peak_tracemalloc_bytes", "candidate_peak_tracemalloc_bytes",
+        "baseline_peak_rss_bytes", "candidate_peak_rss_bytes",
+    ):
+        assert untrusted_benchmark[key] is None
     wrong = api.post(
         "/api/v1/experiments",
         headers=headers,
@@ -102,6 +133,7 @@ def test_experiment_and_real_run(database):
     assert failed_body["verification"]["status"] == "fail"
     assert failed_body["verification"]["max_abs_error"] > 1e-6
     assert failed_body["benchmark"]["speedup"] is None
+    assert failed_body["benchmark"]["measurement_status"] == "MEASUREMENT_VERIFIED"
 
 
 def test_invalid_dimension_is_rejected(database):

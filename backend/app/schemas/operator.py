@@ -13,3 +13,5 @@ class OperatorResponse(BaseModel):
     symbol: str
     complexity: str
     executable: bool
+    generation_enabled: bool = False
+    generation_disabled_reason: str | None = None

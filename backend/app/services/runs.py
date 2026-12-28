@@ -9,7 +9,7 @@ from app.config import get_settings
 from app.core.engine import CANDIDATE_KERNEL, BASELINE_KERNEL, ExecutionOutcome, TimeBudgetExceeded, execute_sparse_gemm
 from app.core.errors import AppError
 from app.core.sparse_gemm import scipy_spgemm
-from app.engine.benchmarking.provenance import has_trusted_case_measurements, has_trusted_run_measurement
+from app.engine.benchmarking.provenance import has_trusted_case_measurements, has_trusted_run_measurement, measurement_status
 from app.models import BenchmarkResult, Experiment, Run, SourceArtifact, User, VerificationResult
 from app.models.base import utcnow
 from app.repositories.access import current_suggestion, latest_source, operator_by_id, owned_experiment, owned_project, owned_run
@@ -253,6 +253,10 @@ def get_run_results(db: Session, user: User, run_id: UUID) -> RunResultsResponse
             speedup=benchmark.speedup if trusted_measurement and verification.status == "pass" else None,
             runtime_improvement_percent=_env_float(run.execution_environment, "runtime_improvement_percent") if trusted_measurement and verification.status == "pass" else None,
             memory_reduction_percent=_env_float(run.execution_environment, "memory_reduction_percent") if trusted_measurement and verification.status == "pass" else None,
+            measurement_status=measurement_status(
+                None if verification is None else verification.cases,
+                trusted=trusted_measurement,
+            ),
             created_at=benchmark.created_at,
         ),
     )
@@ -395,6 +399,7 @@ def persist_report(db: Session, run: Run, experiment: Experiment, report, candid
         "execution_status": report.execution_status,
         "verification_status": report.verification_status,
         "measurement_verified": has_trusted_case_measurements(trusted_cases),
+        "measurement_status": measurement_status(trusted_cases),
         "mean_absolute_error": report.mean_absolute_error,
         "runtime_improvement_percent": improvement,
         "memory_reduction_percent": memory_reduction,
@@ -425,10 +430,18 @@ def persist_report(db: Session, run: Run, experiment: Experiment, report, candid
         experiment.status = "verified" if verified else "failed"
     experiment.updated_at = utcnow()
     verification_status = report.verification_status if report.verification_status in {"pass", "fail", "error"} else "error"
+    oracle_label = str(report.configuration.get("reference") or "")
+    if not oracle_label:
+        from app.core.capabilities import get_capability
+
+        try:
+            oracle_label = get_capability(str(report.operator)).reference_description
+        except KeyError:
+            oracle_label = f"{report.operator} reference oracle"
     db.add(
         VerificationResult(
             run_id=run.id,
-            oracle=str(report.configuration.get("reference") or "scipy.sparse.csr_matrix multiplication"),
+            oracle=oracle_label,
             atol=float(report.configuration.get("atol") or experiment.atol),
             status=verification_status,
             max_abs_error=report.max_absolute_error,

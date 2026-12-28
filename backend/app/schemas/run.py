@@ -83,19 +83,20 @@ class BenchmarkResponse(BaseModel):
     candidate_kernel_id: str
     timing_method: str
     memory_method: str
-    baseline_sample_seconds: list[float]
-    candidate_sample_seconds: list[float]
-    baseline_median_seconds: float
-    candidate_median_seconds: float
-    baseline_min_seconds: float
-    candidate_min_seconds: float
-    baseline_peak_tracemalloc_bytes: int
-    candidate_peak_tracemalloc_bytes: int
+    baseline_sample_seconds: list[float] | None
+    candidate_sample_seconds: list[float] | None
+    baseline_median_seconds: float | None
+    candidate_median_seconds: float | None
+    baseline_min_seconds: float | None
+    candidate_min_seconds: float | None
+    baseline_peak_tracemalloc_bytes: int | None
+    candidate_peak_tracemalloc_bytes: int | None
     baseline_peak_rss_bytes: int | None = None
     candidate_peak_rss_bytes: int | None = None
     speedup: float | None
     runtime_improvement_percent: float | None = None
     memory_reduction_percent: float | None = None
+    measurement_status: str
     created_at: datetime
 
 

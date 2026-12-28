@@ -235,6 +235,17 @@ def get_operator(db: Session, operator_id: UUID) -> OperatorResponse:
 
 
 def _operator_response(operator: Operator) -> OperatorResponse:
+    from app.core.capabilities import OPERATOR_CAPABILITIES
+
+    cap = OPERATOR_CAPABILITIES.get(operator.code)
+    generation_enabled = bool(operator.executable and cap and cap.candidate_generation_supported)
+    disabled_reason: str | None = None
+    if not operator.executable:
+        disabled_reason = f"Catalog only: no backend sandbox runner is registered for {operator.name}."
+    elif not generation_enabled:
+        disabled_reason = (
+            f"Executable in sandbox, but AI candidate generation is intentionally disabled for {operator.code}."
+        )
     return OperatorResponse(
         id=operator.id,
         code=operator.code,
@@ -245,6 +256,8 @@ def _operator_response(operator: Operator) -> OperatorResponse:
         symbol=operator.symbol,
         complexity=operator.complexity,
         executable=operator.executable,
+        generation_enabled=generation_enabled,
+        generation_disabled_reason=disabled_reason,
     )
 
 
