@@ -80,7 +80,6 @@
 .project-card:hover:before,.project-card:hover:after{opacity:1}
 @media(prefers-reduced-motion:reduce){.analysis-banner:after{animation:none}}
 
-
 /* Workspace system refinements */
 .main-area{overflow-x:hidden}
 .content-wrap,.page-heading,.panel,.panel-heading,.toolbar,.project-grid,.settings-layout,.operator-layout,.analysis-grid,.execution-grid,.benchmark-grid,.optimization-bottom,.code-compare{min-width:0}
@@ -250,3 +249,4 @@
  .dash-scope .dash-stat:nth-child(-n+2){border-bottom:1px solid #e1e4e7}
 }
 @media(max-width:580px){.dash-scope .dash-hero{padding-bottom:16px}}
+.modal-backdrop{background:rgba(5,5,11,.72)}
