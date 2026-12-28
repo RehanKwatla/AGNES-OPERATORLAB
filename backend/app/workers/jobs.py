@@ -4,7 +4,7 @@ from uuid import UUID
 from app.database import SessionLocal
 from app.models import Experiment, Run, SourceArtifact
 from app.models.base import utcnow
-from app.repositories.access import latest_source, operator_by_id
+from app.repositories.access import current_suggestion, latest_source, operator_by_id
 
 DEFAULT_CANDIDATE = "def sparse_gemm(A, B):\n    return A @ B\n"
 DEFAULT_CANDIDATES = {
@@ -46,10 +46,13 @@ def execute_run(run_id: str) -> None:
             fail_run(db, run, experiment, "invalid_experiment", "This experiment is missing a baseline source or required density.")
             db.commit()
             return
-        suggestion = latest_source(db, experiment.id, "suggestion")
-        candidate_source = DEFAULT_CANDIDATES[operator.code] if suggestion is None else suggestion.content
-        origin = "builtin" if suggestion is None else suggestion.origin
-        metadata = None if suggestion is None else suggestion.model_metadata
+        suggestion = current_suggestion(db, experiment.id, baseline)
+        if suggestion is not None:
+            candidate_source, origin, metadata = suggestion.content, suggestion.origin, suggestion.model_metadata
+        elif baseline.origin != "builtin":
+            candidate_source, origin, metadata = baseline.content, baseline.origin, None
+        else:
+            candidate_source, origin, metadata = DEFAULT_CANDIDATES[operator.code], "builtin", None
         report = run_operator(
             operator.code,
             rows=experiment.rows,

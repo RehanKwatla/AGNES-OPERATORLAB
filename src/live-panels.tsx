@@ -1,3 +1,4 @@
+import { currentSuggestion, latestBaseline } from './source-selection'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity, Archive, ArrowDownRight, ArrowRight, CheckCircle2, Code2, Copy, Cpu,
@@ -367,8 +368,11 @@ export function LiveWorkspace({
   const [seed, setSeed] = useState(11)
   const [atol, setAtol] = useState(1e-6)
   const [activeTab, setActiveTab] = useState<'candidate' | 'baseline'>('candidate')
-  const storedCandidate = [...(lab.experiment?.sources ?? [])].reverse().find(source => source.role === 'suggestion')?.content
-  const storedBaseline = lab.experiment?.sources.find(source => source.role === 'baseline')?.content
+  const [uploadedBaseline, setUploadedBaseline] = useState<{ filename: string; content: string; origin: 'upload' } | null>(null)
+  const [uploadError, setUploadError] = useState('')
+  const storedCandidate = currentSuggestion(lab.experiment?.sources ?? [])?.content
+  const baselineSource = latestBaseline(lab.experiment?.sources ?? [])
+  const storedBaseline = uploadedBaseline?.content ?? baselineSource?.content
   const [candidate, setCandidate] = useState(storedCandidate ?? 'def sparse_gemm(A, B):\n    return A @ B\n')
   const candidateFor = (code: string | undefined) => {
     if (code === 'blocked-gemm') return 'def dense_gemm(A, B):\n    return A @ B\n'
@@ -413,17 +417,29 @@ export function LiveWorkspace({
     setDensity(lab.experiment.density ?? 0.25)
     setSeed(lab.experiment.seed)
     setAtol(lab.experiment.atol)
-    const latest = [...lab.experiment.sources].reverse().find(source => source.role === 'suggestion' || source.role === 'baseline')
+    const latest = currentSuggestion(lab.experiment.sources) ?? latestBaseline(lab.experiment.sources)
     if (latest) setCandidate(latest.content)
   }, [lab.experiment])
 
+  useEffect(() => { setUploadedBaseline(null) }, [lab.experiment?.id])
+
   const selected = lab.operators.find(item => item.id === operatorId)
+  const activeMatches = Boolean(lab.experiment && lab.experiment.project_id === projectId && lab.experiment.operator_id === operatorId)
+  const workload = { project_id: projectId, operator_id: operatorId, name, rows, cols, inner_dim: inner, density, seed, atol, ...(uploadedBaseline ? { source: uploadedBaseline } : {}) }
 
   const handleUpload = async (file: File) => {
-    const text = await file.text()
-    if (text.trim()) {
-      setCandidate(text)
-      setActiveTab('candidate')
+    setUploadError('')
+    try {
+      const content = await file.text()
+      if (!content.trim()) { setUploadError('The source file is empty.'); return }
+      if (content.length > 200_000) { setUploadError('Source files must be at most 200,000 characters.'); return }
+      const source = { filename: file.name, content, origin: 'upload' as const }
+      if (activeMatches && !(await lab.updateBaselineSource(file.name, content, 'upload'))) return
+      setUploadedBaseline(source)
+      setCandidate(content)
+      setActiveTab('baseline')
+    } catch {
+      setUploadError('Could not read the source file.')
     }
   }
 
@@ -444,16 +460,18 @@ export function LiveWorkspace({
         <p>Sparse GEMM, blocked GEMM, dot product, and layer normalization run in the sandbox. Other catalogue entries stay visible and refuse execution.</p>
       </div>
       <div className="heading-actions">
-        <button className="button button-secondary" onClick={() => fileRef.current?.click()}><Upload size={15}/> Upload source</button>
+        <button className="button button-secondary" onClick={() => fileRef.current?.click()}><Upload size={15}/> Upload baseline</button>
       </div>
     </div>
 
     <input ref={fileRef} type="file" accept=".py,.txt" hidden onChange={event => {
       const file = event.target.files?.[0]
       if (file) void handleUpload(file)
+      event.target.value = ''
     }}/>
 
     {lab.error && <p role="alert">{lab.error}</p>}
+    {uploadError && <p role="alert">{uploadError}</p>}
 
     <div className="operator-layout">
       <div className="editor-column">
@@ -461,7 +479,7 @@ export function LiveWorkspace({
           <div className="editor-toolbar">
             <div className="editor-file">
               <FileCode2 size={15}/>
-              <span>{activeTab === 'candidate' ? 'candidate.py' : 'baseline.py'}</span>
+              <span>{activeTab === 'candidate' ? 'candidate.py' : (uploadedBaseline?.filename ?? baselineSource?.filename ?? 'baseline.py')}</span>
               {lab.experiment && <i className="unsaved-dot"/>}
             </div>
             <div className="editor-controls">
@@ -538,9 +556,10 @@ export function LiveWorkspace({
             <div><label className="field-label" htmlFor="ws-atol">Abs tol</label><input id="ws-atol" className="text-field mono-input" type="number" step="0.000001" value={atol} onChange={event => setAtol(Number(event.target.value))}/></div>
           </div>
 
-          <button className="button button-primary analyze-full" disabled={lab.busy || !projectId || !operatorId} onClick={() => lab.createExperiment({ project_id: projectId, operator_id: operatorId, name, rows, cols, inner_dim: inner, density, seed, atol })}>
+          <button className="button button-primary analyze-full" disabled={lab.busy || !projectId || !operatorId} onClick={() => lab.createExperiment(workload)}>
             <Plus size={15}/> Save experiment
           </button>
+          <p className="field-hint">Upload baseline to use your source file. The function must match the selected operator. Save the experiment before generating an Agnes candidate.</p>
           {lab.experiment && (
             <button className="button button-secondary analyze-full" style={{ marginTop: 8 }} disabled={lab.busy} onClick={() => lab.updateExperiment({ name, rows, cols, inner_dim: inner, density, seed, atol })}>
               Update active experiment
@@ -553,7 +572,7 @@ export function LiveWorkspace({
 }
 
 export function LiveAnalysis({ lab, go }: { lab: Lab; go: Go }) {
-  const baselineFile = lab.experiment?.sources.find(source => source.role === 'baseline')?.filename ?? 'candidate.py'
+  const baselineFile = latestBaseline(lab.experiment?.sources ?? [])?.filename ?? 'candidate.py'
   const tokensText = lab.analysis?.prompt_tokens != null || lab.analysis?.completion_tokens != null
     ? `${lab.analysis.prompt_tokens ?? 0} in / ${lab.analysis.completion_tokens ?? 0} out`
     : 'Not returned'
@@ -629,7 +648,7 @@ export function LiveAnalysis({ lab, go }: { lab: Lab; go: Go }) {
 }
 
 export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
-  const baseline = lab.experiment?.sources.find(source => source.role === 'baseline')?.content ?? ''
+  const baseline = latestBaseline(lab.experiment?.sources ?? [])?.content ?? ''
   const suggestion = lab.suggestion?.content ?? ''
 
   const diff = useMemo(() => {
@@ -722,7 +741,7 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
 
       <section className="code-pane">
         <div className="code-pane-head">
-          <span><i className="diff-dot"/>Agnes suggestion (Proposed)</span>
+          <span><i className="diff-dot"/>Candidate (Proposed)</span>
           <div><span className="change-count">+{diff.addedCount}</span><button className="icon-button" aria-label="Copy suggestion" onClick={() => void copyText(suggestion)}><Copy size={14}/></button></div>
         </div>
         <div className="diff-code">
@@ -740,10 +759,10 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
     <div className="optimization-bottom">
       <section className="panel explain-panel">
         <div className="section-kicker">EXPLANATION OF CHANGES</div>
-        <h2>What changed &amp; why Agnes suggested it</h2>
+        <h2>Candidate changes</h2>
         <p><b>What changed:</b> {diff.addedCount} line(s) added/modified and {diff.removedCount} line(s) removed/modified compared to the stored baseline.</p>
-        <p><b>Why Agnes suggested it:</b> {lab.analysis?.summary ?? 'Targets structural overhead identified in the baseline sparse kernel.'}</p>
-        <p><b>Correctness &amp; compatibility risks:</b> Format assumptions or edge-case sparsity patterns can still violate <code>atol</code>; SciPy CSR verification is required after execution.</p>
+        <p><b>Analysis:</b> {lab.analysis?.summary ?? 'No analysis stored for this baseline.'}</p>
+        <p><b>Verification:</b> Candidate correctness depends on the selected operator and workload.</p>
       </section>
       <section className="panel change-panel">
         <div className="section-kicker">DIFF LEGEND &amp; AUDIT</div>
