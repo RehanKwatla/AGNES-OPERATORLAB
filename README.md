@@ -12,6 +12,7 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis&logoColor=white)
 ![React](https://img.shields.io/badge/React-Vite-61DAFB?style=flat-square&logo=react&logoColor=black)
+![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
 
 [Architecture](#system-architecture) • [Pipeline](#core-pipeline--key-capabilities) • [Operators](#domain-reference-tables) • [MCP Integration](#mcp-integration) • [Getting Started](#getting-started--verification) • [API](#api-endpoints-reference) • [Security](#security--limitations)
 
@@ -201,5 +202,5 @@ cd backend && npx -y @modelcontextprotocol/inspector --cli .venv/bin/python -m a
 
 - **Secrets:** Keep `AGNES_API_KEY`, `DATABASE_URL`, `REDIS_URL`, and `JWT_SECRET` strictly in server environment variables (`backend/.env` or Render dashboard). Never commit `.env` files.
 - **Sandbox scope:** The subprocess runner uses `python -I`, stripped environment variables, `RLIMIT_CPU`/`RLIMIT_FSIZE`, process-group timeout kills, and macOS `sandbox-exec` (network + secret-file deny) or Linux Python-level guards. On macOS, `RLIMIT_AS` is not enforced by the kernel; on Linux, Python-level guards are not a hard boundary against C extensions/`ctypes`. **Do not expose this runner as an unrestricted public multi-tenant execution service** without hardened container workers.
-- **License:** No root `LICENSE` file has been applied yet. Recommended license for public distribution: **MIT License** (pending repository owner approval).
+- **License:** Distributed under the [MIT License](LICENSE).
 - See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for reporting vulnerabilities and contributing.
