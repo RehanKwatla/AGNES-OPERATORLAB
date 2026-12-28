@@ -187,11 +187,26 @@ export function activate(context: vscode.ExtensionContext) {
       syncSidebar({ lastError: `Operator '${wb.workload.operatorCode}' is not available on the backend.` })
       return false
     }
-    if (!wb.workload.projectId) {
-      syncSidebar({ lastError: 'Select or create a project first.' })
-      return false
-    }
     const client = makeClient()
+    if (!wb.workload.projectId) {
+      try {
+        let projects = await client.listProjects()
+        let projectId = projects[0]?.id ?? ''
+        if (!projectId) {
+          const created = await client.createProject(
+            'VS Code Experiments',
+            'Created automatically from AGNES OperatorLab VS Code extension',
+          )
+          projectId = created.id
+          projects = await client.listProjects()
+        }
+        wb = { ...wb, projects, workload: { ...wb.workload, projectId } }
+        syncSidebar({ projects, workload: wb.workload })
+      } catch (err) {
+        syncSidebar({ lastError: `Could not resolve project: ${err instanceof Error ? err.message : String(err)}` })
+        return false
+      }
+    }
     if (wb.experiment) {
       const updated = await client.updateExperiment(wb.experiment.id, {
         name: wb.workload.name,

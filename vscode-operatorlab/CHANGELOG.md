@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.3
+
+- Automatically select an existing project or create a default `"VS Code Experiments"` project when saving/analyzing an experiment with no project selected, removing the dead-end `"Select or create a project first."` error.
+
 ## 1.2.2
 
 - Prevented optional MCP provider registration errors from blocking extension command registration (`operatorlab.signIn` and all workbench commands).
