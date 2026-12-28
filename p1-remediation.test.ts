@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import {
@@ -196,5 +197,15 @@ describe('G-08 demo baseline seed resolution (P1.1 Task A)', () => {
       content: 'def radix4_fft(values, _unused=None):\n    return values\n',
       origin: 'upload',
     })
+  })
+})
+
+describe('DEF-G15-002 NucleusBatchPanel mount guard', () => {
+  it('renders <NucleusBatchPanel /> whenever imported in src/live-panels.tsx', () => {
+    const source = readFileSync(new URL('./src/live-panels.tsx', import.meta.url), 'utf8')
+    const importsPanel = /import\s+\{[^}]*\bNucleusBatchPanel\b[^}]*\}\s+from\s+['"].*NucleusBatchPanel['"]/.test(source)
+    const rendersPanel = /<NucleusBatchPanel\b/.test(source)
+    assert.equal(importsPanel, true, 'expected src/live-panels.tsx to import NucleusBatchPanel')
+    assert.equal(rendersPanel, true, 'NucleusBatchPanel is imported but never rendered in src/live-panels.tsx (DEF-G15-002 regression)')
   })
 })

@@ -183,33 +183,36 @@ export function NucleusBatchPanel({ lab }: { lab: Lab }) {
             </div>
           )}
 
-          {lab.selectedCandidate && (
-            <div style={{ marginTop: 14, padding: 12, borderRadius: 8, border: '1px solid #d1d5db', background: '#f9fafb' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
-                <div>
-                  <b>Inspecting {lab.selectedCandidate.candidate_id.slice(0, 8)}</b>
-                  <span className="small-label" style={{ marginLeft: 8 }}>
-                    {lab.selectedCandidate.strategy_note || 'No strategy note'} · {lab.selectedCandidate.model_name}
-                  </span>
+          {lab.selectedCandidate && (() => {
+            const selected = lab.selectedCandidate
+            return (
+              <div style={{ marginTop: 14, padding: 12, borderRadius: 8, border: '1px solid #d1d5db', background: '#f9fafb' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+                  <div>
+                    <b>Inspecting {selected.candidate_id.slice(0, 8)}</b>
+                    <span className="small-label" style={{ marginLeft: 8 }}>
+                      {selected.strategy_note || 'No strategy note'} · {selected.model_name}
+                    </span>
+                  </div>
+                  <div className="toolbar">
+                    <button className="icon-button" aria-label="Copy candidate source" onClick={() => void copyCode(selected.source_code)}>
+                      <Copy size={14} />
+                    </button>
+                    <button
+                      className="button button-primary"
+                      disabled={lab.busy || !selected.source_code.trim()}
+                      onClick={() => void lab.useCandidateForReview(selected.source_code)}
+                    >
+                      Use for review
+                    </button>
+                  </div>
                 </div>
-                <div className="toolbar">
-                  <button className="icon-button" aria-label="Copy candidate source" onClick={() => void copyCode(lab.selectedCandidate!.source_code)}>
-                    <Copy size={14} />
-                  </button>
-                  <button
-                    className="button button-primary"
-                    disabled={lab.busy || !lab.selectedCandidate.source_code.trim()}
-                    onClick={() => void lab.useCandidateForReview(lab.selectedCandidate!.source_code)}
-                  >
-                    Use for review
-                  </button>
-                </div>
+                <pre className="code-editor" style={{ margin: 0, padding: 10, border: '1px solid #e5e7eb', background: '#fff', overflowX: 'auto' }}>
+                  {selected.source_code || '(empty candidate source)'}
+                </pre>
               </div>
-              <pre className="code-editor" style={{ margin: 0, padding: 10, border: '1px solid #e5e7eb', background: '#fff', overflowX: 'auto' }}>
-                {lab.selectedCandidate.source_code || '(empty candidate source)'}
-              </pre>
-            </div>
-          )}
+            )
+          })()}
         </div>
       )}
     </section>

@@ -89,19 +89,14 @@ export function PricingSection({
   embedded?: boolean
 }) {
   const [billing, setBilling] = useState<'monthly' | 'yearly'>('monthly')
-  const [inView, setInView] = useState(embedded)
+  const [inView, setInView] = useState(() => embedded || typeof IntersectionObserver === 'undefined')
   const sectionRef = useRef<HTMLElement | null>(null)
+  const visible = embedded || inView
 
   useEffect(() => {
-    if (embedded) {
-      setInView(true)
-      return
-    }
+    if (embedded) return
     const el = sectionRef.current
-    if (!el || typeof IntersectionObserver === 'undefined') {
-      setInView(true)
-      return
-    }
+    if (!el || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) {
@@ -119,7 +114,7 @@ export function PricingSection({
     <section
       id="pricing"
       ref={sectionRef}
-      className={`pricing-section ${embedded ? 'pricing-embedded' : ''} ${inView ? 'in-view' : ''}`}
+      className={`pricing-section ${embedded ? 'pricing-embedded' : ''} ${visible ? 'in-view' : ''}`}
     >
       <div className="pricing-inner">
         <div className="pricing-head">
