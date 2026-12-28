@@ -3,14 +3,15 @@ import { useLab } from './hooks/useLab'
 import { LiveAnalysis, LiveBenchmark, LiveDashboard, LiveExecution, LiveHistory, LiveOptimization, LiveProjects, LiveSettings, LiveVerification, LiveWorkspace } from './live-panels'
 import {
   Activity, ArrowRight, ArrowUpRight,
-  Check, ChevronRight, Code2, FileCode2,
+  Check, ChevronRight, Code2, CreditCard, FileCode2,
   Gauge, Grid2X2, History, Layers3, Menu, MoreHorizontal,
   Settings2, ShieldCheck, X, type LucideIcon
 } from 'lucide-react'
 import { PixelField } from './PixelField'
 import { PixelEdge } from './PixelEdge'
+import { PricingSection, type PricingTier } from './Pricing'
 
-type Page = 'Landing'|'Dashboard'|'Projects'|'Operator Workspace'|'AI Analysis'|'Optimization Workspace'|'Execution Monitor'|'Verification Center'|'Benchmark Lab'|'Experiment History'|'Settings'
+type Page = 'Landing'|'Dashboard'|'Projects'|'Operator Workspace'|'AI Analysis'|'Optimization Workspace'|'Execution Monitor'|'Verification Center'|'Benchmark Lab'|'Experiment History'|'Pricing'|'Settings'
 const ORBIT_SIZE=33
 const ORBIT_CELLS=Array.from({length:ORBIT_SIZE*ORBIT_SIZE},(_,i)=>{
   const x=i%ORBIT_SIZE,y=Math.floor(i/ORBIT_SIZE),dx=x-16,dy=y-16
@@ -26,7 +27,7 @@ const nav: {label: Page; icon: LucideIcon; group: string}[] = [
   {label:'Operator Workspace',icon:Code2,group:'OPTIMIZE'}, {label:'AI Analysis',icon:Activity,group:'OPTIMIZE'},
   {label:'Optimization Workspace',icon:FileCode2,group:'OPTIMIZE'}, {label:'Execution Monitor',icon:Activity,group:'OPTIMIZE'},
   {label:'Verification Center',icon:ShieldCheck,group:'VALIDATE'}, {label:'Benchmark Lab',icon:Gauge,group:'VALIDATE'},
-  {label:'Experiment History',icon:History,group:'VALIDATE'}, {label:'Settings',icon:Settings2,group:'SYSTEM'}
+  {label:'Experiment History',icon:History,group:'VALIDATE'}, {label:'Pricing',icon:CreditCard,group:'SYSTEM'}, {label:'Settings',icon:Settings2,group:'SYSTEM'}
 ]
 
 function initials(name: string) {
@@ -92,6 +93,7 @@ function App() {
         {page==='Verification Center'&&<LiveVerification lab={lab} go={go}/>}
         {page==='Benchmark Lab'&&<LiveBenchmark lab={lab} go={go}/>}
         {page==='Experiment History'&&<LiveHistory lab={lab} go={go}/>}
+        {page==='Pricing'&&<PricingSection embedded onSelectPlan={(tier:PricingTier, billing)=>showToast(`${tier.name} (${billing}) selected — billing coming soon.`)}/>}
         {page==='Settings'&&<LiveSettings lab={lab}/>}
       </div>
       <footer className="app-footer"><span>AGNES OPERATORLAB <i className="footer-pixel"/> Numerical optimization workspace</span><span>{lab.token==='demo-session'?'DEMO SESSION':lab.token?'API CONNECTED':'SIGN IN REQUIRED'} · v1.0.0</span></footer>
@@ -151,7 +153,7 @@ function Landing({onLaunch,onWorkspace,catalog}:{onLaunch:()=>void,onWorkspace:(
   const cards=catalog.length?catalog:landingOps
   const visible=cards.filter(o=>filter==='All'||o.group===filter)
   const submit=(e:React.FormEvent)=>{e.preventDefault();if(!query.trim()){flash('Enter a workload prompt to preview it locally');return}onWorkspace({prompt:query.trim()})}
-  const links=[['Operators','#operators'],['Workflow','#workflow'],['Benchmarks','#benchmarks'],['Docs','#docs']]
+  const links=[['Operators','#operators'],['Workflow','#workflow'],['Benchmarks','#benchmarks'],['Pricing','#pricing'],['Docs','#docs']]
   return <div className="landing">
     <section className="lp-hero" id="top" onPointerMove={movePixelField} onPointerLeave={resetPixelField}><PixelField /><header className="lp-header"><a className="lp-brand" href="#top" aria-label="AGNES OperatorLab home"><span className="lp-mark">▦</span><span><b>AGNES</b><small>OPERATORLAB</small></span></a><button className="lp-menu" onClick={()=>setMobileOpen(v=>!v)} aria-label="Toggle navigation">☰</button><nav className={mobileOpen?'lp-nav open':'lp-nav'}>{links.map(([label,href])=><a key={label} href={href} onClick={()=>setMobileOpen(false)}>{label}</a>)}</nav><button className="lp-launch" onClick={onLaunch}>Launch workspace <ArrowUpRight size={15}/></button></header>
       <div className="lp-hero-content"><div className="lp-eyebrow"><i/> NUMERICAL OPERATOR OPTIMIZATION</div><h1>Better operators<br/>for <span className="lp-highlight">AI workloads</span></h1><p className="lp-subtitle">Find bottlenecks, compare optimized candidates, and verify numerical accuracy.</p>
@@ -168,8 +170,10 @@ function Landing({onLaunch,onWorkspace,catalog}:{onLaunch:()=>void,onWorkspace:(
     <PixelEdge from="#0b21e2" to="#ffffff" />
     <section className="lp-section lp-compare"><div className="lp-container"><div className="lp-kicker">ENGINEERING TRADE-OFFS</div><h2>Designed for the optimization loop</h2><div className="lp-table-scroll"><table><thead><tr><th>CAPABILITY</th><th className="lp-agnes-col">AGNES OperatorLab</th><th>Manual tuning</th><th>General profiler</th></tr></thead><tbody>{[['Candidate comparison','Side-by-side runs','Manual notes','Profiling views'],['Numerical tolerance','Explicit verification','Manual test setup','Usually external'],['Workload configuration','Reusable operator setup','Per-project scripts','Tool-specific'],['Result history','Experiment workspace','Local files','Profiler sessions']].map(row=><tr key={row[0]}>{row.map((c,i)=><td className={i===1?'lp-agnes-col':''} key={c}>{c}</td>)}</tr>)}</tbody></table></div><p className="lp-sim-disclaimer">Signed-in Sparse GEMM runs execute and record verification. This page does not invent a speedup.</p><div className="lp-banner"><PixelField variant="band" /><div><b>Bring your next workload into focus</b><span>Configure, inspect, compare, and verify in one engineering workspace.</span></div><button onClick={onLaunch}>Launch workspace <ArrowUpRight size={15}/></button></div></div></section>
     <PixelEdge from="#ffffff" to="#0b21e2" />
+    <PricingSection onSelectPlan={(tier, billing)=>{ if(tier.id==='team'){ flash(`Research Team (${billing}) — contact us for lab onboarding.`); return } flash(`${tier.name} (${billing}) selected — launching workspace.`); onLaunch() }} />
+    <PixelEdge from="#f8f8fa" to="#0b21e2" />
     <section className="lp-closing" id="docs" onPointerMove={movePixelField} onPointerLeave={resetPixelField}><PixelField /><div className="lp-container"><div className="lp-kicker">AGNES OPERATORLAB</div><h2>Make numerical work<br/><span className="lp-highlight">measurably better</span></h2><p>Start with a workload. Leave with a candidate you can inspect and verify.</p><div className="lp-closing-actions"><button onClick={onLaunch}>Launch workspace <ArrowUpRight size={15}/></button><a href="#workflow">Read the workflow <ArrowRight size={14}/></a></div></div></section><PixelEdge from="#0b21e2" to="#010101" />
-    <footer className="lp-footer"><div className="lp-container"><div className="lp-footer-main"><a className="lp-brand" href="#top"><span className="lp-mark">▦</span><span><b>AGNES</b><small>OPERATORLAB</small></span></a><div><b>PRODUCT</b><a href="#operators">Operators</a><a href="#workflow">Workflow</a><a href="#benchmarks">Benchmarks</a></div><div><b>WORKSPACE</b><button onClick={onLaunch}>Launch workspace</button><a href="https://github.com/RehanKwatla/AGNES-OPERATORLAB#readme" target="_blank" rel="noreferrer">Documentation</a></div><div><b>ABOUT</b><a href="#top">Numerical optimization</a><a href="#workflow">Verification rules</a></div></div><div className="lp-footer-bottom"><span>© 2026 AGNES OPERATORLAB</span><span>MEASURED RESULTS APPEAR IN THE SIGNED-IN WORKSPACE</span></div></div></footer>
+    <footer className="lp-footer"><div className="lp-container"><div className="lp-footer-main"><a className="lp-brand" href="#top"><span className="lp-mark">▦</span><span><b>AGNES</b><small>OPERATORLAB</small></span></a><div><b>PRODUCT</b><a href="#operators">Operators</a><a href="#workflow">Workflow</a><a href="#benchmarks">Benchmarks</a><a href="#pricing">Pricing</a></div><div><b>WORKSPACE</b><button onClick={onLaunch}>Launch workspace</button><a href="https://github.com/RehanKwatla/AGNES-OPERATORLAB#readme" target="_blank" rel="noreferrer">Documentation</a></div><div><b>ABOUT</b><a href="#top">Numerical optimization</a><a href="#workflow">Verification rules</a></div></div><div className="lp-footer-bottom"><span>© 2026 AGNES OPERATORLAB</span><span>MEASURED RESULTS APPEAR IN THE SIGNED-IN WORKSPACE</span></div></div></footer>
     {notice&&<div className="lp-toast" role="status">{notice}</div>}
   </div>
 }
