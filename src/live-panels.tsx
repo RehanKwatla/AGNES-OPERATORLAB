@@ -218,7 +218,7 @@ export function LiveDashboard({ lab, go }: { lab: Lab; go: Go }) {
   </div>
 }
 
-export function LiveProjects({ lab, go }: { lab: Lab; go: Go }) {
+export function LiveProjects({ lab, go, onOpenProject }: { lab: Lab; go: Go; onOpenProject: (id: string) => void }) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [search, setSearch] = useState('')
@@ -255,7 +255,7 @@ export function LiveProjects({ lab, go }: { lab: Lab; go: Go }) {
     <form className="panel" style={{ marginBottom: 16 }} onSubmit={event => {
       event.preventDefault()
       if (!name.trim()) return
-      void lab.createProject(name.trim(), description.trim()).then(() => { setName(''); setDescription('') })
+      void lab.createProject(name.trim(), description.trim()).then(ok => { if (ok) { setName(''); setDescription('') } })
     }}>
       <div className="section-kicker">NEW PROJECT</div>
       <div className="settings-form-grid" style={{ marginTop: 10 }}>
@@ -325,7 +325,7 @@ export function LiveProjects({ lab, go }: { lab: Lab; go: Go }) {
             >
               <Trash2 size={14}/>
             </button>
-            <button className="project-open" aria-label={`Open ${project.name}`} onClick={() => go('Operator Workspace')}><ArrowRight size={16}/></button>
+            <button className="project-open" aria-label={`Open ${project.name}`} disabled={project.status === 'archived'} onClick={() => onOpenProject(project.id)}><ArrowRight size={16}/></button>
           </div>
         </article>
       ))}
@@ -339,16 +339,18 @@ export function LiveWorkspace({
   go,
   initialPrompt = '',
   initialOperatorName = '',
+  initialProjectId = '',
   onClearInitial,
 }: {
   lab: Lab
   go: Go
   initialPrompt?: string
   initialOperatorName?: string
+  initialProjectId?: string
   onClearInitial?: () => void
 }) {
-  const [projectId, setProjectId] = useState(lab.projects[0]?.id ?? '')
-  const [operatorId, setOperatorId] = useState(lab.operators.find(item => item.executable)?.id ?? '')
+  const [projectId, setProjectId] = useState(initialProjectId || lab.projects.find(item => item.status === 'active')?.id || '')
+  const [operatorId, setOperatorId] = useState((lab.operators.find(item => item.code === 'sparse-gemm') ?? lab.operators.find(item => item.executable))?.id ?? '')
   const [name, setName] = useState(initialPrompt || 'Sparse multiply')
   const [rows, setRows] = useState(8)
   const [cols, setCols] = useState(8)
@@ -370,7 +372,10 @@ export function LiveWorkspace({
   const appliedInitialRef = useRef(false)
 
   useEffect(() => {
-    if (!projectId && lab.projects.length > 0) setProjectId(lab.projects[0].id)
+    if (!projectId) {
+      const first = lab.projects.find(item => item.status === 'active')
+      if (first) setProjectId(first.id)
+    }
   }, [projectId, lab.projects])
 
   useEffect(() => {
@@ -379,7 +384,7 @@ export function LiveWorkspace({
       if (matched) setOperatorId(matched.id)
       onClearInitial?.()
     } else if (!operatorId && lab.operators.length > 0) {
-      const execOp = lab.operators.find(item => item.executable) ?? lab.operators[0]
+      const execOp = lab.operators.find(item => item.code === 'sparse-gemm') ?? lab.operators.find(item => item.executable) ?? lab.operators[0]
       setOperatorId(execOp.id)
     }
   }, [operatorId, lab.operators, initialOperatorName, onClearInitial])
@@ -393,7 +398,7 @@ export function LiveWorkspace({
   }, [initialPrompt, onClearInitial])
 
   useEffect(() => {
-    if (!lab.experiment || appliedInitialRef.current) return
+    if (!lab.experiment || appliedInitialRef.current || (initialProjectId && lab.experiment.project_id !== initialProjectId)) return
     setProjectId(lab.experiment.project_id)
     setOperatorId(lab.experiment.operator_id)
     setName(lab.experiment.name)
@@ -405,9 +410,11 @@ export function LiveWorkspace({
     setAtol(lab.experiment.atol)
     const latest = [...lab.experiment.sources].reverse().find(source => source.role === 'suggestion' || source.role === 'baseline')
     if (latest) setCandidate(latest.content)
-  }, [lab.experiment])
+  }, [lab.experiment, initialProjectId])
 
   const selected = lab.operators.find(item => item.id === operatorId)
+  const activeMatches = Boolean(lab.experiment && lab.experiment.project_id === projectId && lab.experiment.operator_id === operatorId)
+  const workload = { project_id: projectId, operator_id: operatorId, name, rows, cols, inner_dim: inner, density, seed, atol }
 
   const handleUpload = async (file: File) => {
     const text = await file.text()
@@ -443,8 +450,6 @@ export function LiveWorkspace({
       if (file) void handleUpload(file)
     }}/>
 
-    {lab.error && <p role="alert">{lab.error}</p>}
-
     <div className="operator-layout">
       <div className="editor-column">
         <div className="panel editor-panel">
@@ -475,10 +480,10 @@ export function LiveWorkspace({
         </div>
 
         <div className="toolbar" style={{ marginTop: 12, flexWrap: 'wrap' }}>
-          <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => lab.saveCandidate(candidate)}>Save candidate</button>
-          <button className="button button-secondary" disabled={lab.busy || !lab.experiment || !candidate.trim()} onClick={() => lab.updateBaselineSource('baseline.py', candidate, 'editor')}>Update baseline</button>
-          <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.analyze(); go('AI Analysis') }}>Analyze with Agnes</button>
-          <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={async () => {
+          <button className="button button-secondary" disabled={lab.busy || !activeMatches} onClick={() => lab.saveCandidate(candidate)}>Save candidate</button>
+          <button className="button button-secondary" disabled={lab.busy || !activeMatches || !candidate.trim()} onClick={() => lab.updateBaselineSource('baseline.py', candidate, 'editor')}>Update baseline</button>
+          <button className="button button-secondary" disabled={lab.busy || !activeMatches} onClick={() => { void lab.analyze(); go('AI Analysis') }}>Analyze with Agnes</button>
+          <button className="button button-primary" disabled={lab.busy || !activeMatches || !selected?.executable} onClick={async () => {
             const saved = await lab.saveCandidate(candidate)
             if (!saved) return
             go('Execution Monitor')
@@ -494,9 +499,10 @@ export function LiveWorkspace({
           </div>
           <label className="field-label" htmlFor="ws-project">Project</label>
           <select id="ws-project" className="form-select" value={projectId} onChange={event => setProjectId(event.target.value)}>
-            {lab.projects.length === 0 && <option value="">Create a project first</option>}
-            {lab.projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+            {!projectId && <option value="">Create a project first</option>}
+            {lab.projects.filter(project => project.status === 'active').map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
           </select>
+          <button className="button button-quiet" onClick={() => go('Projects')}><Plus size={14}/> Manage or create projects</button>
 
           <label className="field-label" htmlFor="ws-operator">Operator</label>
           <select id="ws-operator" className="form-select" value={operatorId} onChange={event => { const nextId = event.target.value; setOperatorId(nextId); const next = lab.operators.find(item => item.id === nextId); if (!storedCandidate) setCandidate(candidateFor(next?.code)) }}>
@@ -528,9 +534,13 @@ export function LiveWorkspace({
             <div><label className="field-label" htmlFor="ws-atol">Abs tol</label><input id="ws-atol" className="text-field mono-input" type="number" step="0.000001" value={atol} onChange={event => setAtol(Number(event.target.value))}/></div>
           </div>
 
-          <button className="button button-primary analyze-full" disabled={lab.busy || !projectId || !operatorId} onClick={() => lab.createExperiment({ project_id: projectId, operator_id: operatorId, name, rows, cols, inner_dim: inner, density, seed, atol })}>
+          <button className="button button-secondary analyze-full" disabled={lab.busy || !projectId || !operatorId || !name.trim()} onClick={() => lab.createExperiment(workload)}>
             <Plus size={15}/> Save experiment
           </button>
+          <button className="button button-primary analyze-full" style={{ marginTop: 8 }} disabled={lab.busy || !projectId || !selected?.executable || !name.trim()} onClick={async () => {
+            if (await lab.createExperimentAndRun(workload)) go('Execution Monitor')
+          }}><Play size={15}/> {lab.busy ? 'Working…' : 'Save & run'}</button>
+          <p className="field-hint">Save &amp; run uses the built-in candidate. Save the experiment first to edit or generate a candidate with Agnes.</p>
           {lab.experiment && (
             <button className="button button-secondary analyze-full" style={{ marginTop: 8 }} disabled={lab.busy} onClick={() => lab.updateExperiment({ name, rows, cols, inner_dim: inner, density, seed, atol })}>
               Update active experiment
