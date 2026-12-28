@@ -802,6 +802,8 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
       </section>
     )}
 
+    <NucleusBatchPanel lab={lab} />
+
     {/* D & E. Human approval callout & status */}
     <div className="review-callout">
       <div className="review-check"><CheckCircle2 size={15}/></div>
