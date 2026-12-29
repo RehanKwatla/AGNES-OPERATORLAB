@@ -348,6 +348,13 @@ export function LiveProjects({ lab, go: _go, onOpenProject }: { lab: Lab; go: Go
   </>
 }
 
+function reviewerName(reviewer: string | null, userId: string | null, displayName: string) {
+  if (!reviewer) return displayName
+  if (userId && reviewer === userId) return displayName
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reviewer)) return 'another reviewer'
+  return reviewer
+}
+
 export function LiveWorkspace({
   lab,
   go,
@@ -818,8 +825,8 @@ export function LiveOptimization({ lab, go }: { lab: Lab; go: Go }) {
         <b>Candidate review · {lifecycleLabel}</b>
         <span>
           {reviewLoading && 'Checking persisted review status with the backend…'}
-          {!reviewLoading && decision === 'approved' && `Approved by ${lab.reviewState.reviewer ?? lab.displayName} for version ${lab.suggestion?.source_id.slice(0, 8)}. Ready for backend execution.`}
-          {!reviewLoading && decision === 'rejected' && `Rejected by ${lab.reviewState.reviewer ?? lab.displayName}. Execution is blocked until a new suggestion is generated and approved.`}
+          {!reviewLoading && decision === 'approved' && `Approved by ${reviewerName(lab.reviewState.reviewer, lab.userId, lab.displayName)} for version ${lab.suggestion?.source_id.slice(0, 8)}. Ready for backend execution.`}
+          {!reviewLoading && decision === 'rejected' && `Rejected by ${reviewerName(lab.reviewState.reviewer, lab.userId, lab.displayName)}. Execution is blocked until a new suggestion is generated and approved.`}
           {!reviewLoading && decision === 'stale' && `${invalidationReason ?? 'Approval invalidated.'} Approve again to authorize execution.`}
           {!reviewLoading && decision === 'unknown' && `Could not verify review status from the backend (${reviewError ?? 'request failed'}). Approval is withheld until confirmed.`}
           {!reviewLoading && decision === 'awaiting' && 'Inspect the line-level diff below and approve or reject before executing on the backend.'}
