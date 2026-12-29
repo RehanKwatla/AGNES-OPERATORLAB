@@ -1,0 +1,144 @@
+/* Signed-in workspace: one inset, one stack gap, one type scale.
+   Loaded last so it wins over the earlier one-line sheets. */
+
+.app-shell .content-wrap,
+.app-shell .dash-scope,
+.app-shell [data-tour] {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.app-shell .content-wrap > *,
+.app-shell .dash-scope > *,
+.app-shell [data-tour] > * {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+
+.app-shell .page-heading {
+  padding-bottom: 0;
+}
+
+.app-shell .content-wrap {
+  font-size: 13px;
+  font-family: Manrope, system-ui, sans-serif;
+}
+
+.app-shell .content-wrap h1,
+.app-shell .content-wrap h2,
+.app-shell .content-wrap h3,
+.app-shell .panel-heading h2,
+.app-shell .workspace-heading h1 {
+  font-family: Manrope, system-ui, sans-serif;
+}
+
+.app-shell label.field > span {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #5c5c5c;
+}
+
+.app-shell .content-wrap select {
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid #ddd;
+  background: #fff;
+  font: 13px Manrope, system-ui, sans-serif;
+}
+
+.app-shell .panel {
+  padding: 18px 20px;
+}
+
+.app-shell .editor-panel,
+.app-shell .table-panel {
+  padding: 0;
+}
+
+.app-shell .history-table {
+  padding: 8px 8px 12px;
+}
+
+.app-shell .config-panel {
+  padding: 16px;
+}
+
+.app-shell .run-overview,
+.app-shell .performance-panel,
+.app-shell .activity-panel,
+.app-shell .benchmark-chart,
+.app-shell .benchmark-insight,
+.app-shell .logs-panel,
+.app-shell .settings-panel {
+  padding: 18px 20px;
+}
+
+.app-shell .nav-item,
+.app-shell .button,
+.app-shell .text-field,
+.app-shell .form-select,
+.app-shell .search-field input,
+.app-shell .page-heading p,
+.app-shell .project-card-main p,
+.app-shell .project-card p,
+.app-shell .data-table td,
+.app-shell .experiment-name {
+  font-size: 13px;
+  font-family: Manrope, system-ui, sans-serif;
+}
+
+.app-shell .field-label,
+.app-shell .section-kicker,
+.app-shell .eyebrow,
+.app-shell .status,
+.app-shell .segmented button,
+.app-shell .small-label,
+.app-shell .data-table th,
+.app-shell .project-card-meta > div span,
+.app-shell .project-card-meta > div b {
+  font-size: 12px;
+  font-family: Manrope, system-ui, sans-serif;
+  letter-spacing: 0.04em;
+}
+
+.app-shell .data-table th {
+  font-weight: 600;
+  text-transform: uppercase;
+  color: #5c5c5c;
+}
+
+.app-shell .data-table td,
+.app-shell .experiment-name {
+  font-size: 13px !important;
+  font-family: Manrope, system-ui, sans-serif !important;
+  font-weight: 500;
+  color: #222;
+}
+
+.app-shell .operator-code,
+.app-shell .mono-value {
+  font-size: 13px !important;
+  font-family: var(--mono) !important;
+  font-weight: 500;
+}
+
+.app-shell .row-marker {
+  width: 22px;
+  height: 22px;
+  font-size: 11px !important;
+  font-family: var(--mono) !important;
+}
+
+.app-shell .segmented {
+  height: 36px;
+}
+
+.app-shell input.text-field,
+.app-shell select.form-select,
+.app-shell .search-field {
+  height: 38px;
+  font-size: 13px;
+}

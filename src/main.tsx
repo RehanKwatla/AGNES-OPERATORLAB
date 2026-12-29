@@ -8,6 +8,7 @@ import './dashboard.css'
 import './chrome.css'
 import './onboarding/onboarding.css'
 import './fonts.css'
+import './workspace-rhythm.css'
 
 const rootElement = document.getElementById('root')
 if (rootElement) {

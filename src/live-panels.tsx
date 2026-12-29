@@ -575,7 +575,7 @@ export function LiveWorkspace({
             setCandidateDirty(false)
             go('Execution Monitor')
             await lab.startRun()
-          }}><Play size={15}/> {lab.busy ? 'Saving / running…' : 'Run &amp; verify'}</button>
+          }}><Play size={15}/> {lab.busy ? 'Saving / running…' : 'Run & verify'}</button>
         </div>
       </div>
 
