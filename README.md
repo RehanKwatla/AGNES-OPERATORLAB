@@ -6,6 +6,7 @@
 
 *Source code → Agnes AI analysis → Multi-candidate generation → AST diversity → Human approval → Isolated execution → Numerical verification → Statistical benchmarking.*
 
+![Version](https://img.shields.io/badge/Version-1.0.0-7c3aed?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.166.0-009688?style=flat-square&logo=fastapi&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP_SDK-2.4.0-6E56CF?style=flat-square)
@@ -14,7 +15,7 @@
 ![React](https://img.shields.io/badge/React-Vite-61DAFB?style=flat-square&logo=react&logoColor=black)
 ![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
 
-[Architecture](#system-architecture) • [Pipeline](#core-pipeline--key-capabilities) • [Operators](#domain-reference-tables) • [MCP Integration](#mcp-integration) • [Getting Started](#getting-started--verification) • [API](#api-endpoints-reference) • [Security](#security--limitations)
+[Architecture](#system-architecture) • [Pipeline](#core-pipeline--key-capabilities) • [Operators](#domain-reference-tables) • [Benchmarks](#verified-benchmark-summary-n--60) • [Getting Started](#getting-started--verification) • [API](#api-endpoints-reference) • [Security](#security--limitations)
 
 </div>
 
@@ -29,7 +30,7 @@ Optimizing numerical kernels with AI coding assistants often fails silently:
 - AI agents can attempt to self-approve and execute unreviewed code without human consent.
 - Results are disconnected across the web app, VS Code editor, and external AI coding agents.
 
-**AGNES OperatorLab** solves these deterministically using a single FastAPI backend shared across the React web app, VS Code extension (`v1.2.3`), and official **Model Context Protocol (MCP)** server (`32` tools):
+**AGNES OperatorLab** solves these deterministically using a single FastAPI backend shared across the React web app, VS Code extension, and official **Model Context Protocol (MCP)** server (`32` tools):
 
 - Every candidate executes in an isolated subprocess sandbox and is compared against a trusted NumPy/SciPy reference oracle (`max_abs_error <= atol`).
 - **Speedup is withheld (`null`)** unless verification passes and execution succeeds.
@@ -40,33 +41,32 @@ Optimizing numerical kernels with AI coding assistants often fails silently:
 ## System Architecture
 
 ```text
-  React Web App (Vercel)     VS Code Extension (v1.2.3)     MCP Clients (stdio / HTTP)
-            │                           │                              │
-            └───────────────────────────┼──────────────────────────────┘
-                                        ▼
-                      FastAPI Backend (/api/v1/* & /mcp/)
-                  JWT Auth • Ownership Checks • Rate Limiting
-                       │                │                │
-                       ▼                ▼                ▼
-              Agnes AI Layer    PostgreSQL 16     Isolated Sandbox Runner
-            (agnes-2.5-flash)    + Redis 7      python -I • rlimit • oracle
+  React Web App (Vite)     VS Code Extension     MCP Clients (stdio / HTTP)
+           │                       │                         │
+           └───────────────────────┼─────────────────────────┘
+                                   ▼
+                     FastAPI Backend (/api/v1/* & /mcp/)
+                 JWT Auth • Ownership Checks • Rate Limiting
+                      │                │                │
+                      ▼                ▼                ▼
+             Agnes AI Layer    PostgreSQL 16     Isolated Sandbox Runner
+           (agnes-2.5-flash)    + Redis 7      python -I • rlimit • oracle
 ```
 
-```mermaid
-flowchart LR
-    Agent["MCP Client (Claude Code / Cursor / VS Code / Inspector)"]
-    Stdio["stdio: python -m app.mcp_server"]
-    Http["Streamable HTTP: /mcp/ (Bearer JWT)"]
-    API["FastAPI Backend (/api/v1/*)"]
-    Agnes["Agnes AI (agnes-2.5-flash)"]
-    Runner["Isolated Subprocess Sandbox + NumPy/SciPy Oracle"]
-    Store["PostgreSQL 16 + Redis 7"]
+### Optimization & Verification Flowchart
 
-    Agent -->|local| Stdio --> API
-    Agent -->|remote HTTPS| Http --> API
-    API --> Agnes
-    API --> Runner
-    API --> Store
+```mermaid
+flowchart TD
+    A["Submit Python Kernel & Workload Config"] --> B["Agnes AI Bottleneck Analysis (agnes-2.5-flash)"]
+    B --> C["Multi-Candidate Generation (Nucleus Sampling)"]
+    C --> D["AST Validation & Deduplication"]
+    D --> E{"Human Approval Gate\n(user + candidate SHA-256 + workload)"}
+    E -->|Rejected / Modified| B
+    E -->|Approved| F["Isolated Subprocess Sandbox (python -I)"]
+    F --> G["Reference Oracle Check\nmax_abs_error <= atol"]
+    G -->|FAIL| H["Reject Candidate\nSpeedup = null"]
+    G -->|PASS| I["Warm-up + Timed Benchmark\n(perf_counter, single-thread BLAS)"]
+    I --> J["Store Verified Result, History & CSV Report"]
 ```
 
 ---
@@ -77,7 +77,8 @@ flowchart LR
 2. **Agnes AI Bottleneck Analysis (`agnes-2.5-flash`)** — Server-side analysis produces structured findings clearly labeled as hypotheses (`measured: false`), keeping `AGNES_API_KEY` off clients.
 3. **Multi-Candidate Generation & AST Diversity** — Generate single suggestions or Nucleus Sampling (`Top-p`) 5-candidate batches with AST deduplication, Jaccard similarity, diversity scoring, and strategy classification.
 4. **Human-in-the-Loop Approval Gate** — Review diffs in the native VS Code diff editor or Web UI. Approvals bind to `user_id`, `candidate_sha256`, and `workload_snapshot`; editing the candidate or workload invalidates approval.
-5. **Isolated Execution, Verification & Benchmarking** — Executes reference, baseline, and candidate in separate `python -I` subprocesses. Imports, double-run determinism checks, and warm-up runs are excluded from `time.perf_counter()` measurements. Speedup is returned only when `max_abs_error <= atol`.
+5. **Isolated Execution, Verification & Benchmarking** — Executes reference, baseline, and candidate in separate `python -I` subprocesses. Imports, determinism checks, and warm-up runs are excluded from `time.perf_counter()` measurements. Speedup is returned only when `max_abs_error <= atol`.
+6. **Public Comparative Benchmarks Section** — Built into the landing page (`#benchmarks`) with real verified `N = 60` correctness/error tables and SVG charts.
 
 ---
 
@@ -97,6 +98,23 @@ flowchart LR
 | `fir-convolution` | `fir_convolution` — `numpy.convolve(..., mode="same")` | Executable |
 | `finite-difference` | `finite_difference` — central finite difference | Executable |
 | Remaining catalog entries | See `list_operators` MCP tool | Catalog-only |
+
+### Verified Benchmark Summary (N = 60)
+
+Measured via isolated `python -I` subprocesses (`benchmarks/results/raw_results.jsonl` and `benchmarks/results/full_48_manual_results.jsonl`):
+
+| Approach | Verified | Failure Breakdown | GM Speedup | Peak Speedup |
+|---|---:|---|---:|---:|
+| **AGNES OperatorLab** | `54 / 60` (`90.0%`) | `3` syntax, `3` no code, **`0` math/runtime** | **`105.83×`** | **`3,885.5×`** |
+| Agnes 5-cand (no verify) | `47 / 60` (`78.3%`) | `9` syntax, `3` no code, `1` runtime | `91.21×` | `1,768.3×` |
+| Agnes 1-shot | `32 / 60` (`53.3%`) | `28` no code | `100.30×` | `1,710.7×` |
+| ChatGPT (`n=60`) | `60 / 60` (`100.0%`) | `0` | `106.26×` | `2,069.8×` |
+| Claude (`n=60`) | `60 / 60` (`100.0%`) | `0` | `98.98×` | `3,249.7×` |
+| DeepSeek (`n=48`) | `48 / 48` (`100.0%`) | `0` | `95.76×` | `2,222.2×` |
+| Grok (`n=48`) | `48 / 48` (`100.0%`) | `0` | `88.14×` | `2,133.7×` |
+
+- **Controlled Verification Challenge (IRR):** `8 / 8 (100%)` intentionally broken kernels rejected with speedup withheld (`null`).
+- **Hard-Mode `hard-01` (Pure-NumPy CSR GEMM):** All 4 models passed correctness with a `12.1×` runtime gap (`Claude 1.49 ms` vs `ChatGPT 18.08 ms`).
 
 ### MCP Integration
 
@@ -123,8 +141,9 @@ flowchart LR
 │   ├── tests/                # Backend pytest suite (incl. test_mcp.py)
 │   ├── docker-compose.yml    # Local PostgreSQL 16 + Redis 7 + API/worker
 │   └── Dockerfile            # Production container image
-├── src/                      # React + Vite frontend
-├── vscode-operatorlab/       # VS Code extension v1.2.3 (4-stage scientific sidebar)
+├── src/                      # React + Vite frontend (incl. BenchmarkStudy.tsx & Pricing.tsx)
+├── public/benchmarks/        # Published SVG benchmark charts served by Vite
+├── vscode-operatorlab/       # VS Code extension (4-stage scientific sidebar & dashboard)
 ├── plugin/                   # Antigravity plugin metadata & skill
 ├── docs/                     # Architecture, setup, deployment, MCP guides & client configs
 ├── .github/workflows/ci.yml  # Backend, frontend, and VS Code extension CI
@@ -161,7 +180,7 @@ cd vscode-operatorlab && npm ci && npm test
 
 ### Verification Commands
 ```bash
-# Backend tests (72 tests incl. MCP)
+# Backend tests
 cd backend && .venv/bin/pytest -q
 
 # Frontend typecheck & production build
