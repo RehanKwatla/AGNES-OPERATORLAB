@@ -490,7 +490,17 @@ export function useLab(notify: (message: string) => void) {
         notify('Project deleted (demo)')
         return
       }
-      await api.deleteProject(token, projectId)
+      let snapshot: Project[] = []
+      setProjects(prev => {
+        snapshot = prev
+        return prev.filter(project => project.id !== projectId)
+      })
+      try {
+        await api.deleteProject(token, projectId)
+      } catch (err) {
+        setProjects(snapshot)
+        throw err
+      }
       if (experiment?.project_id === projectId) {
         sessionStorage.removeItem(EXPERIMENT_KEY)
         setExperiment(null)
@@ -498,8 +508,8 @@ export function useLab(notify: (message: string) => void) {
         setSuggestion(null)
         setRun(null)
       }
-      await refresh()
       notify('Project deleted')
+      void refresh().catch(() => {})
     }),
     createExperiment: (body: Record<string, unknown>) => guard(async () => {
       if (!token) return
@@ -572,7 +582,17 @@ export function useLab(notify: (message: string) => void) {
         notify('Experiment deleted (demo)')
         return
       }
-      await api.deleteExperiment(token, experimentId)
+      let snapshot: HistoryItem[] = []
+      setHistory(prev => {
+        snapshot = prev
+        return prev.filter(item => item.experiment_id !== experimentId)
+      })
+      try {
+        await api.deleteExperiment(token, experimentId)
+      } catch (err) {
+        setHistory(snapshot)
+        throw err
+      }
       if (experiment?.id === experimentId) {
         sessionStorage.removeItem(EXPERIMENT_KEY)
         setExperiment(null)
@@ -580,8 +600,8 @@ export function useLab(notify: (message: string) => void) {
         setSuggestion(null)
         setRun(null)
       }
-      await refresh()
       notify('Experiment deleted')
+      void refresh().catch(() => {})
     }),
     updateBaselineSource: (filename: string, content: string, origin: 'upload' | 'editor' = 'editor') => guard(async () => {
       if (!token || !experiment) return

@@ -335,7 +335,6 @@ export function LiveProjects({ lab, go: _go, onOpenProject }: { lab: Lab; go: Go
               className="project-open"
               title="Delete project"
               aria-label={`Delete ${project.name}`}
-              disabled={lab.busy}
               onClick={() => void lab.deleteProject(project.id)}
             >
               <Trash2 size={14}/>
@@ -1376,7 +1375,7 @@ export function LiveHistory({ lab, go }: { lab: Lab; go: Go }) {
                         </button>
                       ) : null
                     })()}
-                    <button className="button button-secondary" style={{ height: 28, padding: '0 8px' }} disabled={lab.busy} title="Delete experiment" aria-label={`Delete ${item.name}`} onClick={() => void lab.deleteExperiment(item.experiment_id)}>
+                    <button className="button button-secondary" style={{ height: 28, padding: '0 8px' }} title="Delete experiment" aria-label={`Delete ${item.name}`} onClick={() => void lab.deleteExperiment(item.experiment_id)}>
                       <Trash2 size={13}/>
                     </button>
                   </div>
