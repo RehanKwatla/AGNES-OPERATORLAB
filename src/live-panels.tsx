@@ -355,6 +355,13 @@ function reviewerName(reviewer: string | null, userId: string | null, displayNam
   return reviewer
 }
 
+function runBlockedReason(lab: Lab): string | null {
+  if (!lab.suggestion) return null
+  if (lab.reviewState.decision === 'rejected') return 'The latest candidate suggestion was rejected. Save or generate a new candidate before running.'
+  if (lab.reviewState.decision === 'stale') return lab.reviewState.invalidationReason ?? 'Approval is stale. Approve the candidate again before running.'
+  return null
+}
+
 export function LiveWorkspace({
   lab,
   go,
@@ -583,7 +590,7 @@ export function LiveWorkspace({
             }
           }}>Update baseline</button>
           <button className="button button-secondary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.analyze(); go('AI Analysis') }}>Analyze with Agnes</button>
-          <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={async () => {
+          <button className="button button-primary" disabled={lab.busy || !lab.experiment || runBlockedReason(lab) !== null} title={runBlockedReason(lab) ?? undefined} onClick={async () => {
             const saved = await lab.saveCandidate(candidate)
             if (!saved) return
             setCandidateDirty(false)
@@ -905,7 +912,7 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
             <button className="button button-secondary" disabled={lab.busy} onClick={() => void lab.cancelRun(activeRunId)}><XCircle size={15}/> Cancel run</button>
           ) : null
         })()}
-        <button className="button button-primary" disabled={lab.busy || !lab.experiment} onClick={() => { void lab.startRun() }}><Play size={15}/> {lab.busy ? 'Running…' : 'Run'}</button>
+        <button className="button button-primary" disabled={lab.busy || !lab.experiment || runBlockedReason(lab) !== null} title={runBlockedReason(lab) ?? undefined} onClick={() => { void lab.startRun() }}><Play size={15}/> {lab.busy ? 'Running…' : 'Run'}</button>
       </div>
     </div>
 
@@ -927,6 +934,7 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
       <div className="section-kicker">RESULT SUMMARY</div>
       <p style={{ marginTop: 8 }}>Run status: <b>{status ?? (lab.busy ? 'running' : 'not started')}</b></p>
       <p>Verification: <b>{verificationStatus ?? 'not run'}</b></p>
+      {runBlockedReason(lab) && <p role="alert">{runBlockedReason(lab)}</p>}
       {lab.run?.run.error_message && <p role="alert">{lab.run.run.error_message}</p>}
       {lab.error && <p role="alert">{lab.error}</p>}
     </section>
