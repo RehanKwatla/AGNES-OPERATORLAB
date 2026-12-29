@@ -972,8 +972,9 @@ export function LiveExecution({ lab, go }: { lab: Lab; go: Go }) {
         ) : <p>Reliability observations unavailable for this run.</p>}
         {(() => {
           const env = lab.run?.run.execution_environment
-          const keys = ['host_load_average_1m', 'effective_cpu_count', 'memory_available_bytes', 'memory_total_bytes', 'process_count', 'runnable_process_count', 'cpu_frequency_mhz']
-          return <div className="small-label">Environment observations: {keys.map(key => `${key}=${typeof env?.[key] === 'number' ? env[key] : 'unavailable'}`).join(' · ')}</div>
+          const keys = ['python', 'os', 'machine', 'processor', 'numpy', 'scipy', 'blas', 'timing_method', 'device', 'sandbox']
+          const recorded = keys.filter(key => env?.[key] != null && env[key] !== '')
+          return <div className="small-label">Environment: {recorded.length ? recorded.map(key => `${key}=${String(env?.[key])}`).join(' · ') : 'not recorded for this run'}</div>
         })()}
       </section>
     )}
