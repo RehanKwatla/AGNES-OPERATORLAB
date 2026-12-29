@@ -388,6 +388,7 @@ export function LiveWorkspace({
   const appliedInitialRef = useRef(false)
   const lastExperimentIdRef = useRef<string | null>(null)
   const uploadSeqRef = useRef(0)
+  const explicitProjectRef = useRef(initialProjectId)
 
   useEffect(() => {
     if (!projectId) {
@@ -418,7 +419,7 @@ export function LiveWorkspace({
   useEffect(() => {
     if (!lab.experiment || appliedInitialRef.current) return
     const switchedExperiment = lastExperimentIdRef.current !== lab.experiment.id
-    setProjectId(lab.experiment.project_id)
+    if (!explicitProjectRef.current) setProjectId(lab.experiment.project_id)
     setOperatorId(lab.experiment.operator_id)
     setName(lab.experiment.name)
     setRows(lab.experiment.rows)
@@ -444,6 +445,13 @@ export function LiveWorkspace({
       if (!candidateDirty && expSuggestion) setCandidate(expSuggestion.content)
     }
   }, [lab.experiment, lab.operators, baselineDirty, uploadedBaseline, candidateDirty])
+
+  useEffect(() => {
+    if (!initialProjectId) return
+    explicitProjectRef.current = initialProjectId
+    setProjectId(initialProjectId)
+    onClearInitial?.()
+  }, [initialProjectId, onClearInitial])
 
   const selected = lab.operators.find(item => item.id === operatorId)
   const selectedClass = selected ? classifyOperator(selected) : null
