@@ -813,7 +813,9 @@ export function useLab(notify: (message: string) => void) {
         notify('Settings saved (demo)')
         return
       }
-      setSettings(await api.saveSettings(token, body))
+      const saved = await api.saveSettings(token, body)
+      setSettings(saved)
+      if (saved.display_name) setDisplayName(saved.display_name)
       notify('Settings saved')
     }),
     saveOnboardingStatus: async (status: OnboardingTourStatus) => {
